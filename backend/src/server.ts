@@ -1672,6 +1672,155 @@ app.patch('/api/setup/church', requireTenantAuth, async (req: TenantRequest, res
   }
 });
 
+// Church Administrator resets all church roles, team logins, custom departments & operational data,
+// keeping ONLY the signed-in Administrator, core departments, church profile & subscription.
+app.post('/api/admin/reset-church-data', requireTenantAuth, async (req: TenantRequest, res) => {
+  const tenantId = requireChurchAdmin(req, res);
+  if (!tenantId) return;
+
+  if (!req.userId) {
+    res.status(401).json({ error: 'Missing administrator session' });
+    return;
+  }
+
+  try {
+    const { confirmChurchName } = (req.body || {}) as { confirmChurchName?: string };
+    const normalizeName = (s?: string | null) =>
+      (s || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[\u2013\u2014-]+/g, '-')
+        .replace(/\s+/g, ' ');
+
+    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant) {
+      res.status(404).json({ error: 'Church not found' });
+      return;
+    }
+
+    const typed = normalizeName(confirmChurchName);
+    const fullMatch = normalizeName(tenant.name);
+    const shortMatch = normalizeName(tenant.shortName);
+
+    if (!typed || (typed !== fullMatch && (!shortMatch || typed !== shortMatch))) {
+      res.status(400).json({
+        error: `Please type "${tenant.name}" accurately to confirm resetting your church data.`,
+      });
+      return;
+    }
+
+    const adminUserId = req.userId;
+    const otherUsers = await prisma.user.findMany({
+      where: { tenantId, id: { not: adminUserId } },
+      select: { email: true },
+    });
+
+    const result = await prisma.$transaction(async (tx) => {
+      // 1. Delete dependent / leaf operational records in topological FK order
+      await tx.discipleshipAttendance.deleteMany({ where: { tenantId } });
+      await tx.discipleshipEnrollment.deleteMany({ where: { tenantId } });
+      await tx.discipleshipClass.deleteMany({ where: { tenantId } });
+      await tx.discipleshipSettings.deleteMany({ where: { tenantId } });
+
+      await tx.requisitionAccountability.deleteMany({ where: { tenantId } });
+      await tx.soulFollowupWeek.deleteMany({ where: { tenantId } });
+      await tx.soulWon.deleteMany({ where: { tenantId } });
+      await tx.absenteeFollowup.deleteMany({ where: { tenantId } });
+      await tx.teleReachout.deleteMany({ where: { tenantId } });
+
+      await tx.fellowshipMeetingAttendance.deleteMany({ where: { tenantId } });
+      await tx.fellowshipMeeting.deleteMany({ where: { tenantId } });
+      await tx.fellowshipOutreach.deleteMany({ where: { tenantId } });
+
+      await tx.serviceAttendance.deleteMany({ where: { tenantId } });
+      await tx.childAttendance.deleteMany({ where: { tenantId } });
+
+      // Delete financeTransactions before partners/requisitions/services/members (Partner has onDelete: Restrict)
+      await tx.financeTransaction.deleteMany({ where: { tenantId } });
+      await tx.deptContribution.deleteMany({ where: { tenantId } });
+      await tx.requisition.deleteMany({ where: { tenantId } });
+      await tx.workplan.deleteMany({ where: { tenantId } });
+      await tx.partner.deleteMany({ where: { tenantId } });
+
+      await tx.servingMember.deleteMany({ where: { tenantId } });
+      await tx.service.deleteMany({ where: { tenantId } });
+      await tx.child.deleteMany({ where: { tenantId } });
+      await tx.member.deleteMany({ where: { tenantId } });
+
+      // 2. Ensure all core departments exist and remove any custom departments created
+      const existingCore = await tx.department.findMany({
+        where: { tenantId, code: { not: 'CUSTOM' } },
+      });
+      const existingCodes = new Set(existingCore.map((d) => d.code));
+      for (const cd of CORE_DEPARTMENTS) {
+        if (!existingCodes.has(cd.code)) {
+          await tx.department.create({
+            data: {
+              tenantId,
+              code: cd.code,
+              name: cd.name,
+              description: cd.description,
+              slug: '',
+            },
+          });
+        }
+      }
+
+      const adminDept = await tx.department.findFirst({
+        where: { tenantId, code: 'ADMIN' },
+      });
+
+      // 3. Keep ONLY the signed-in Church Administrator and detach any fellowship/custom-dept pointers
+      const keptAdmin = await tx.user.update({
+        where: { id: adminUserId },
+        data: {
+          role: 'ADMIN',
+          departmentId: adminDept?.id ?? null,
+          fellowshipUnitId: null,
+          isActive: true,
+        },
+      });
+
+      // 4. Delete every other user/role login created in this church
+      await tx.user.deleteMany({
+        where: { tenantId, id: { not: adminUserId } },
+      });
+
+      // 5. Delete fellowship units (Bacentas & Campuses) and custom departments
+      await tx.fellowshipUnit.deleteMany({ where: { tenantId } });
+      await tx.department.deleteMany({ where: { tenantId, code: 'CUSTOM' } });
+
+      const coreDepartments = await tx.department.findMany({
+        where: { tenantId },
+        orderBy: { createdAt: 'asc' },
+      });
+
+      return { keptAdmin, coreDepartments };
+    });
+
+    // Best-effort cleanup of any unconfirmed Supabase Auth invite stubs for removed users
+    if (otherUsers.length > 0) {
+      void Promise.allSettled(
+        otherUsers.map((u) => clearUnconfirmedSupabaseAuthUser(u.email))
+      );
+    }
+
+    const { passwordHash: _pw, ...safeAdmin } = result.keptAdmin;
+    void _pw;
+
+    res.json({
+      ok: true,
+      tenant: serializeTenant(tenant),
+      departments: result.coreDepartments,
+      adminUser: safeAdmin,
+    });
+  } catch (err: unknown) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Could not reset church data',
+    });
+  }
+});
+
 app.post('/api/setup/department-heads', requireTenantAuth, async (req: TenantRequest, res) => {
   const tenantId = requireChurchAdmin(req, res);
   if (!tenantId) return;

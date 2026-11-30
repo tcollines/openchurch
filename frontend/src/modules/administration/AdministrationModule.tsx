@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import {
+  AlertTriangle,
   ArrowRight,
   Baby,
   Building2,
@@ -23,12 +24,14 @@ import {
   Plane,
   Receipt,
   RefreshCw,
+  RotateCcw,
   Sparkles,
   UserPlus,
   Users,
   Wallet,
   BookOpen,
   Plus,
+  X,
 } from 'lucide-react';
 import {
   Avatar,
@@ -1064,10 +1067,156 @@ const subscriptionSub = (tenant: ReturnType<typeof useAuth>['tenant']): string =
   return `Paid until ${formatDate(st.endsAt.toISOString())}`;
 };
 
+const ResetChurchDataModal: React.FC<{
+  open: boolean;
+  tenantName: string;
+  shortName?: string;
+  adminEmail: string;
+  onClose: () => void;
+  onConfirm: (typedName: string) => Promise<void>;
+}> = ({ open, tenantName, shortName, adminEmail, onClose, onConfirm }) => {
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  if (!open) return null;
+
+  const normalize = (s?: string) =>
+    (s || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[\u2013\u2014-]+/g, '-')
+      .replace(/\s+/g, ' ');
+
+  const matches =
+    Boolean(normalize(typed)) &&
+    (normalize(typed) === normalize(tenantName) ||
+      (Boolean(shortName?.trim()) && normalize(typed) === normalize(shortName)));
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!matches || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await onConfirm(typed.trim());
+      setTyped('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not reset church data. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const close = () => {
+    if (busy) return;
+    setTyped('');
+    setError('');
+    onClose();
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="reset-church-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+      onClick={close}
+    >
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[460px] bg-white rounded-[26px] p-5 md:p-6 shadow-[0_30px_80px_-20px_rgba(15,36,24,0.55)] flex flex-col gap-4 max-h-[90dvh] overflow-y-auto"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="w-11 h-11 rounded-2xl bg-church-negSoft text-[#8F1D14] flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-5 h-5" strokeWidth={2} />
+            </span>
+            <div className="flex flex-col">
+              <h2 id="reset-church-title" className="font-display text-xl font-bold leading-tight text-church-text">
+                Reset church data?
+              </h2>
+              <span className="text-xs text-church-muted">This action cannot be undone</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={close}
+            aria-label="Close"
+            disabled={busy}
+            className="w-9 h-9 rounded-full bg-church-canvas flex items-center justify-center text-church-muted hover:text-church-text"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="rounded-2xl bg-church-negSoft/70 border border-[#F5C2BE] p-3.5 flex flex-col gap-2 text-[13px] leading-relaxed text-[#6E160F]">
+          <p className="m-0 font-semibold">Everything below will be permanently cleared so you can start fresh:</p>
+          <ul className="m-0 pl-4 space-y-1">
+            <li>All created roles, HODs &amp; team dashboard logins</li>
+            <li>All custom departments &amp; serving team assignments</li>
+            <li>All members, children, services, check-ins, finances, partners, requisitions, workplans, bacentas, campuses &amp; discipleship records</li>
+          </ul>
+        </div>
+
+        <div className="rounded-2xl bg-[#F1F9E6] px-3.5 py-2.5 text-[13px] leading-snug text-[#2F6B0A]">
+          <b>Kept intact:</b> Only your Administrator account (<b className="break-all">{adminEmail}</b>), church profile, core departments &amp; subscription.
+        </div>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-sm font-semibold text-church-text">
+            Type <span className="px-1.5 py-0.5 rounded bg-church-canvas font-bold select-all">{tenantName}</span> to confirm
+          </span>
+          <input
+            type="text"
+            value={typed}
+            onChange={(e) => {
+              setTyped(e.target.value);
+              if (error) setError('');
+            }}
+            placeholder={tenantName}
+            autoComplete="off"
+            disabled={busy}
+            className="oc-field"
+          />
+        </label>
+
+        {error && (
+          <p role="alert" className="m-0 px-3.5 py-2.5 rounded-xl bg-church-negSoft text-[13px] text-[#8F1D14]">
+            {error}
+          </p>
+        )}
+
+        <div className="grid grid-cols-2 gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={close}
+            disabled={busy}
+            className="oc-btn !h-12 bg-church-canvas text-church-text disabled:opacity-60"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!matches || busy}
+            className="oc-btn !h-12 bg-[#B42318] text-white font-semibold disabled:opacity-40"
+          >
+            {busy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
+            {busy ? 'Resetting…' : 'Reset everything'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
 const AdminMoreView: React.FC = () => {
   useChurchStoreRefresh();
   const { user, tenant, logout } = useAuth();
   const navigate = useNavigate();
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetDoneMsg, setResetDoneMsg] = useState<string | null>(null);
   const tid = tenant?.id ?? '';
   const reqs = tid ? churchRequests(tid) : [];
   const m0 = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
@@ -1094,28 +1243,77 @@ const AdminMoreView: React.FC = () => {
     </div>
   );
   const account = (
-    <div className="flex flex-col gap-3">
-      <SectionTitle title="Account" />
-      <ListCard>
-        <Row
-          onClick={() => {
-            logout();
-            navigate('/login');
-          }}
-          lead={<Tile icon={LogOut} tone="red" />}
-          title="Sign out"
-          sub={user?.email}
-        />
-      </ListCard>
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-3">
+        <SectionTitle title="Account" />
+        <ListCard>
+          <Row
+            onClick={() => {
+              logout();
+              navigate('/login');
+            }}
+            lead={<Tile icon={LogOut} tone="red" />}
+            title="Sign out"
+            sub={user?.email}
+          />
+        </ListCard>
+      </div>
+
+      {user?.role === UserRole.ADMIN && tenant && (
+        <div className="flex flex-col gap-3">
+          <SectionTitle title="Danger zone" />
+          <ListCard>
+            <Row
+              onClick={() => setResetOpen(true)}
+              lead={<Tile icon={RotateCcw} tone="red" />}
+              title="Reset church data"
+              sub="Clear all created roles, team logins & records — keeps only you as Administrator"
+              chevron
+            />
+          </ListCard>
+        </div>
+      )}
     </div>
   );
   return (
     <>
       <PageHeader title="More" subtitle="Administration tools. Departments are on Overview." />
+      {resetDoneMsg && (
+        <div role="status" className="p-4 rounded-[20px] bg-church-posSoft text-[#0E5A37] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <span className="text-sm font-medium leading-snug">{resetDoneMsg}</span>
+          <button
+            type="button"
+            onClick={() => navigate('/admin/serving')}
+            className="oc-btn !h-10 !px-4 !text-sm bg-[#0E5A37] text-white shrink-0"
+          >
+            <UserPlus className="w-4 h-4" /> Assign new roles
+          </button>
+        </div>
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-[3fr_2fr] gap-4 lg:gap-5 items-start">
         {toolList}
         {account}
       </div>
+      {user?.role === UserRole.ADMIN && tenant && (
+        <ResetChurchDataModal
+          open={resetOpen}
+          tenantName={tenant.name}
+          shortName={tenant.shortName}
+          adminEmail={user.email}
+          onClose={() => setResetOpen(false)}
+          onConfirm={async (typedName) => {
+            await PlatformService.resetChurchData({
+              tenantId: tenant.id,
+              adminUserId: user.id,
+              confirmChurchName: typedName,
+            });
+            setResetOpen(false);
+            setResetDoneMsg(
+              `${tenant.shortName || tenant.name} has been reset. All created roles, logins and church records were cleared — only your Administrator account remains.`
+            );
+          }}
+        />
+      )}
     </>
   );
 };

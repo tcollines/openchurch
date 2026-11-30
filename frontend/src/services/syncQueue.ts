@@ -159,6 +159,28 @@ export const retryFailedSync = () => {
   enqueueSync(failed.map(({ entity, op, id, record }) => ({ entity, op, id, record })));
 };
 
+/** Clears pending & failed sync operations for a church (used when resetting church data). */
+export const clearSyncQueueForTenant = (tenantId?: string) => {
+  if (timer) {
+    clearTimeout(timer);
+    timer = null;
+  }
+  if (!tenantId) {
+    write(QUEUE_KEY, []);
+    write(FAILED_KEY, []);
+  } else {
+    write(
+      QUEUE_KEY,
+      read(QUEUE_KEY).filter((op) => op.record?.tenantId && op.record.tenantId !== tenantId)
+    );
+    write(
+      FAILED_KEY,
+      read(FAILED_KEY).filter((op) => op.record?.tenantId && op.record.tenantId !== tenantId)
+    );
+  }
+  setStatus({ syncing: false, lastError: undefined });
+};
+
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => schedule(500));
   document.addEventListener('visibilitychange', () => {

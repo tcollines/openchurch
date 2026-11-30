@@ -54,7 +54,7 @@ import {
   OpenChurchDatabase,
 } from './seedData';
 import { apiClient, getStoredToken } from './apiClient';
-import { enqueueSync, flushSync, getPendingOps, retryFailedSync } from './syncQueue';
+import { clearSyncQueueForTenant, enqueueSync, flushSync, getPendingOps, retryFailedSync } from './syncQueue';
 
 export interface PastorVerificationInfo {
   sent: boolean;
@@ -503,6 +503,141 @@ export const PlatformService = {
       email ? { email } : {}
     );
     return res.verification;
+  },
+
+  /**
+   * Resets all roles, team logins, custom departments, members, services, attendance,
+   * finances and ministry records for a church — keeping ONLY the signed-in Administrator,
+   * core departments, church profile and subscription.
+   */
+  async resetChurchData(input: {
+    tenantId: string;
+    adminUserId: string;
+    confirmChurchName: string;
+  }): Promise<void> {
+    const tenant = dbCache.tenants.find((t) => t.id === input.tenantId);
+    if (!tenant) throw new Error('Church not found.');
+
+    const normalizeName = (s?: string | null) =>
+      (s || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[\u2013\u2014-]+/g, '-')
+        .replace(/\s+/g, ' ');
+
+    const typed = normalizeName(input.confirmChurchName);
+    if (
+      !typed ||
+      (typed !== normalizeName(tenant.name) &&
+        (!tenant.shortName || typed !== normalizeName(tenant.shortName)))
+    ) {
+      throw new Error(`Please type "${tenant.name}" accurately to confirm.`);
+    }
+
+    // Stop and clear any queued offline mutations for this church before resetting
+    clearSyncQueueForTenant(input.tenantId);
+
+    let remoteDepartments: Department[] | null = null;
+    let remoteAdmin: User | null = null;
+
+    if (getStoredToken()) {
+      try {
+        const res = await apiClient.post<{
+          ok: boolean;
+          tenant: Tenant;
+          departments: Department[];
+          adminUser: User;
+        }>('/admin/reset-church-data', {
+          confirmChurchName: input.confirmChurchName.trim(),
+        });
+        remoteDepartments = res.departments;
+        remoteAdmin = res.adminUser;
+      } catch (err) {
+        if (!/failed to fetch|networkerror|load failed/i.test(err instanceof Error ? err.message : String(err))) {
+          throw err;
+        }
+      }
+    }
+
+    applyingServerData++;
+    try {
+      saveDb((draft) => {
+        const tid = input.tenantId;
+        const keepOther = <T extends { tenantId: string }>(arr: T[] | undefined) =>
+          (arr ?? []).filter((item) => item.tenantId !== tid);
+
+        draft.members = keepOther(draft.members);
+        draft.children = keepOther(draft.children);
+        draft.servingMembers = keepOther(draft.servingMembers);
+        draft.services = keepOther(draft.services);
+        draft.serviceAttendance = keepOther(draft.serviceAttendance);
+        draft.childAttendance = keepOther(draft.childAttendance);
+        draft.partners = keepOther(draft.partners);
+        draft.deptContributions = keepOther(draft.deptContributions);
+        draft.workplans = keepOther(draft.workplans);
+        draft.requisitions = keepOther(draft.requisitions);
+        draft.requisitionAccountabilities = keepOther(draft.requisitionAccountabilities);
+        draft.financeTransactions = keepOther(draft.financeTransactions);
+        draft.fellowshipUnits = keepOther(draft.fellowshipUnits);
+        draft.fellowshipMeetings = keepOther(draft.fellowshipMeetings);
+        draft.fellowshipMeetingAttendance = keepOther(draft.fellowshipMeetingAttendance);
+        draft.fellowshipOutreaches = keepOther(draft.fellowshipOutreaches);
+        draft.teleReachouts = keepOther(draft.teleReachouts);
+        draft.absenteeFollowups = keepOther(draft.absenteeFollowups);
+        draft.soulsWon = keepOther(draft.soulsWon);
+        draft.soulFollowupWeeks = keepOther(draft.soulFollowupWeeks);
+        draft.discipleshipClasses = keepOther(draft.discipleshipClasses);
+        draft.discipleshipEnrollments = keepOther(draft.discipleshipEnrollments);
+        draft.discipleshipAttendance = keepOther(draft.discipleshipAttendance);
+        draft.discipleshipSettings = keepOther(draft.discipleshipSettings);
+
+        // Keep core departments (remove custom departments for this church)
+        if (remoteDepartments && remoteDepartments.length > 0) {
+          draft.departments = [
+            ...draft.departments.filter((d) => d.tenantId !== tid),
+            ...remoteDepartments,
+          ];
+        } else {
+          const keptCore = draft.departments.filter(
+            (d) => d.tenantId === tid && d.code !== DepartmentCode.CUSTOM
+          );
+          draft.departments = [
+            ...draft.departments.filter((d) => d.tenantId !== tid),
+            ...(keptCore.length > 0 ? keptCore : createDepartmentsForTenant(tid)),
+          ];
+        }
+
+        const adminDept = draft.departments.find(
+          (d) => d.tenantId === tid && d.code === DepartmentCode.ADMIN
+        );
+
+        // Keep ONLY the signed-in Church Administrator for this church
+        draft.users = draft.users
+          .filter((u) => u.tenantId !== tid || u.id === input.adminUserId)
+          .map((u) =>
+            u.id === input.adminUserId
+              ? remoteAdmin
+                ? { ...u, ...remoteAdmin }
+                : {
+                    ...u,
+                    role: UserRole.ADMIN,
+                    departmentId: adminDept?.id ?? null,
+                    fellowshipUnitId: null,
+                    isActive: true,
+                  }
+              : u
+          );
+      });
+    } finally {
+      applyingServerData--;
+    }
+
+    try {
+      localStorage.removeItem(`open_church_notifications_read_${input.adminUserId}`);
+      window.dispatchEvent(new Event('oc-notifications-read'));
+    } catch {
+      /* ignore */
+    }
   },
 
   /** Pull live multi-tenant snapshot from backend Prisma -> Supabase PostgreSQL once authenticated. */
