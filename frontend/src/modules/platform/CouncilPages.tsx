@@ -46,6 +46,7 @@ const METHOD: Record<string, { label: string; tone: TileTone }> = {
   BANK_TRANSFER: { label: 'Bank', tone: 'blue' },
   VISA: { label: 'Card', tone: 'indigo' },
   CASH: { label: 'Cash', tone: 'lime' },
+  TRIAL_OFFER: { label: 'Trial offer', tone: 'lime' },
 };
 
 export const churchInfo = (t: Tenant) => {
@@ -65,12 +66,14 @@ export const churchInfo = (t: Tenant) => {
     badge = [`Trial · ${st.daysLeft} day${st.daysLeft === 1 ? '' : 's'}`, 'lime'];
     line = `Trial ends ${day(st.endsAt)}`;
   } else {
-    const last = SubscriptionService.getPayments(t.id).find((p) => p.status === 'COMPLETED');
+    const last = SubscriptionService.getPayments(t.id).find(
+      (p) => p.status === 'COMPLETED' && Number(p.amount) > 0 && p.paymentMethod !== 'TRIAL_OFFER'
+    );
     badge = ['Paid', 'ok'];
     line = `Paid until ${day(st.endsAt)}${last ? ` · ${METHOD[last.paymentMethod]?.label ?? ''}` : ''}`;
   }
   const paidTotal = SubscriptionService.getPayments(t.id)
-    .filter((p) => p.status === 'COMPLETED')
+    .filter((p) => p.status === 'COMPLETED' && Number(p.amount) > 0 && p.paymentMethod !== 'TRIAL_OFFER')
     .reduce((a, p) => a + Number(p.amount), 0);
   return { st, status, badge, line, daysOver, paidTotal, suspended, name: churchShortName(t.name, t.shortName) };
 };
@@ -157,6 +160,8 @@ export const CouncilChurchesPage: React.FC = () => {
   useChurchStoreRefresh();
   const navigate = useNavigate();
   const [filter, setFilter] = useState<Filter>('all');
+  const [offerOpen, setOfferOpen] = useState(false);
+  const [offerBanner, setOfferBanner] = useState<string | null>(null);
   const tenants = PlatformService.getTenants();
   const rows = tenants.map((t) => ({ t, i: churchInfo(t) }));
   const count = (s: ChurchStatus) => rows.filter((r) => r.i.status === s).length;
@@ -179,15 +184,36 @@ export const CouncilChurchesPage: React.FC = () => {
         subtitle="Every church using Open Church and where its subscription stands."
         actions={
           <>
+            {tenants.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setOfferOpen(true)}
+                aria-label="Add trial offer"
+                className="md:hidden h-11 px-3 rounded-[14px] bg-white text-church-text font-semibold text-sm flex items-center gap-1.5 oc-press"
+              >
+                <Sparkles className="w-4 h-4 text-church-emerald" /> Offer
+              </button>
+            )}
             <button type="button" onClick={() => navigate('/platform/tenants/new')} aria-label="Add a church" className="md:hidden w-11 h-11 rounded-[14px] bg-church-forest text-church-lime flex items-center justify-center oc-press">
               <Plus className="w-5 h-5" />
             </button>
+            {tenants.length > 0 && (
+              <button type="button" onClick={() => setOfferOpen(true)} className="hidden md:inline-flex oc-btn-ghost">
+                <Sparkles className="w-[18px] h-[18px] text-church-emerald" /> Add trial offer
+              </button>
+            )}
             <button type="button" onClick={() => navigate('/platform/tenants/new')} className="hidden md:inline-flex oc-btn-primary">
               <Plus className="w-5 h-5" /> Add a church
             </button>
           </>
         }
       />
+
+      {offerBanner && (
+        <p role="status" className="m-0 px-3.5 py-3 rounded-[14px] bg-church-posSoft text-[#0E5A37] text-sm font-medium">
+          {offerBanner}
+        </p>
+      )}
 
       {/* Phone: dark summary */}
       <section className="md:hidden bg-church-forest text-[#EEF5E9] rounded-[24px] p-5 flex flex-col gap-4">
@@ -284,6 +310,19 @@ export const CouncilChurchesPage: React.FC = () => {
           </Card>
         </>
       )}
+      <ExtendTrialOfferSheet
+        tenants={tenants}
+        open={offerOpen}
+        onClose={() => setOfferOpen(false)}
+        onDone={(updatedTenant, offer) => {
+          setOfferOpen(false);
+          setOfferBanner(
+            `Offer applied: ${churchShortName(updatedTenant.name, updatedTenant.shortName)} now has free access until ${new Date(
+              offer.periodEnd
+            ).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}.`
+          );
+        }}
+      />
     </>
   );
 };
@@ -296,6 +335,7 @@ export const CouncilWalletPage: React.FC = () => {
   useChurchStoreRefresh();
   const navigate = useNavigate();
   const [period, setPeriod] = useState<Period>('month');
+  const [offerTarget, setOfferTarget] = useState<Tenant | null>(null);
   const tenants = PlatformService.getTenants();
   const byId = new Map(tenants.map((t) => [t.id, t]));
   const now = new Date();
@@ -303,7 +343,13 @@ export const CouncilWalletPage: React.FC = () => {
   const lStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
   const monthName = (d: Date) => d.toLocaleDateString('en-GB', { month: 'long' });
 
-  const all = (readStore().subscriptionPayments ?? []).filter((p) => p.status === 'COMPLETED' && byId.has(p.tenantId));
+  const all = (readStore().subscriptionPayments ?? []).filter(
+    (p) =>
+      p.status === 'COMPLETED' &&
+      Number(p.amount) > 0 &&
+      p.paymentMethod !== 'TRIAL_OFFER' &&
+      byId.has(p.tenantId)
+  );
   const inPeriod = all
     .filter((p) => {
       const d = new Date(paidAt(p));
@@ -388,15 +434,29 @@ export const CouncilWalletPage: React.FC = () => {
               sub={sub}
               onClick={link ? undefined : () => navigate(`/platform/tenants/${t.id}`)}
               trail={
-                link ? (
-                  <a href={link} target="_blank" rel="noreferrer" className="oc-btn !h-9 !px-3.5 !text-sm bg-church-warnSoft text-[#7A4300] shrink-0">
-                    <MessageCircle className="w-4 h-4" /> Remind
-                  </a>
-                ) : (
-                  <button type="button" onClick={() => navigate(`/platform/tenants/${t.id}`)} className="oc-btn !h-9 !px-3.5 !text-sm bg-church-canvas text-church-text shrink-0">
-                    View
-                  </button>
-                )
+                <span className="flex items-center gap-1.5 shrink-0">
+                  {!i.suspended && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOfferTarget(t);
+                      }}
+                      className="oc-btn !h-9 !px-3 !text-sm bg-[#F1F9E6] text-[#2F6B0A]"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" /> Offer
+                    </button>
+                  )}
+                  {link ? (
+                    <a href={link} target="_blank" rel="noreferrer" className="oc-btn !h-9 !px-3.5 !text-sm bg-church-warnSoft text-[#7A4300]">
+                      <MessageCircle className="w-4 h-4" /> Remind
+                    </a>
+                  ) : (
+                    <button type="button" onClick={() => navigate(`/platform/tenants/${t.id}`)} className="oc-btn !h-9 !px-3.5 !text-sm bg-church-canvas text-church-text">
+                      View
+                    </button>
+                  )}
+                </span>
               }
             />
           );
@@ -483,6 +543,12 @@ export const CouncilWalletPage: React.FC = () => {
         </div>
         <div className="flex-[2] min-w-0 sticky top-6">{attentionCard}</div>
       </div>
+      <ExtendTrialOfferSheet
+        tenant={offerTarget ?? undefined}
+        open={Boolean(offerTarget)}
+        onClose={() => setOfferTarget(null)}
+        onDone={() => setOfferTarget(null)}
+      />
     </>
   );
 };
@@ -494,6 +560,7 @@ export const CouncilChurchPage: React.FC = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const [recordOpen, setRecordOpen] = useState(false);
+  const [offerOpen, setOfferOpen] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; msg: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const t = PlatformService.getTenantById(id ?? null);
@@ -509,7 +576,7 @@ export const CouncilChurchPage: React.FC = () => {
   const fee = t.monthlyFee || 50000;
   const payments = SubscriptionService.getPayments(t.id).filter((p) => p.status === 'COMPLETED');
   const admin = adminOf(t.id);
-  const trialStart = t.trialEndsAt ? new Date(new Date(t.trialEndsAt).getTime() - 7 * DAY) : new Date(t.createdAt);
+  const trialStart = new Date(t.createdAt);
   const since = new Date(t.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
   const toggle = async () => {
@@ -558,11 +625,21 @@ export const CouncilChurchPage: React.FC = () => {
       </section>
     );
   } else {
-    const total = i.st.isTrial ? 7 : 30;
+    const total = i.st.isTrial ? Math.max(7, i.st.daysLeft) : 30;
     const left = Math.min(100, Math.max(4, Math.round((i.st.daysLeft / total) * 100)));
     status = (
       <section className="bg-church-forest text-[#EEF5E9] rounded-[24px] p-5 flex flex-col gap-3.5">
-        <Eyebrow text={i.st.isTrial ? `Free trial · day ${i.st.trialDay} of 7` : i.status === 'due' ? 'Payment due soon' : 'Subscription active'} />
+        <Eyebrow
+          text={
+            i.st.isTrial
+              ? i.st.daysLeft > 7
+                ? 'Extended free trial · Council offer'
+                : `Free trial · day ${i.st.trialDay} of 7`
+              : i.status === 'due'
+                ? 'Payment due soon'
+                : 'Subscription active'
+          }
+        />
         <span className="font-display text-[26px] leading-[1.15] font-bold text-white">
           {i.st.isTrial ? `Trial ends ${day(i.st.endsAt)}` : `Paid until ${new Date(i.st.endsAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`}
         </span>
@@ -600,6 +677,9 @@ export const CouncilChurchPage: React.FC = () => {
     <div className="flex flex-col gap-2.5">
       <button type="button" onClick={() => setRecordOpen(true)} className="oc-btn-primary w-full">
         <Plus className="w-5 h-5" /> Record a payment
+      </button>
+      <button type="button" onClick={() => setOfferOpen(true)} className="oc-btn-dark w-full">
+        <Sparkles className="w-5 h-5 text-church-lime" /> Add offer · Extend trial
       </button>
       <button type="button" onClick={toggle} disabled={busy} className={`oc-btn w-full ${i.suspended ? 'bg-church-posSoft text-[#0E5A37]' : 'bg-church-negSoft text-[#8F1D14]'}`}>
         <Power className="w-5 h-5" /> {i.suspended ? 'Reactivate church' : 'Suspend church'}
@@ -655,15 +735,26 @@ export const CouncilChurchPage: React.FC = () => {
           trail={<span className="font-display text-[15px] font-bold text-church-warn whitespace-nowrap">UGX {num(fee)}</span>}
         />
       )}
-      {payments.map((p) => (
-        <Row
-          key={p.id}
-          lead={<Tile icon={Coins} tone={METHOD[p.paymentMethod]?.tone ?? 'neutral'} />}
-          title={`${day(p.periodStart)} – ${day(p.periodEnd)}`}
-          sub={`Paid ${day(paidAt(p))} · ${METHOD[p.paymentMethod]?.label ?? p.paymentMethod}`}
-          trail={<span className="font-display text-[15px] font-bold text-church-pos whitespace-nowrap tabular-nums">+UGX {num(Number(p.amount))}</span>}
-        />
-      ))}
+      {payments.map((p) => {
+        const isOffer = p.paymentMethod === 'TRIAL_OFFER';
+        return (
+          <Row
+            key={p.id}
+            lead={<Tile icon={isOffer ? Sparkles : Coins} tone={METHOD[p.paymentMethod]?.tone ?? 'neutral'} />}
+            title={isOffer ? `Trial extended · ${day(p.periodStart)} – ${day(p.periodEnd)}` : `${day(p.periodStart)} – ${day(p.periodEnd)}`}
+            sub={
+              isOffer
+                ? `${p.phoneOrAccount || 'Council trial offer'} · ${day(paidAt(p))}`
+                : `Paid ${day(paidAt(p))} · ${METHOD[p.paymentMethod]?.label ?? p.paymentMethod}`
+            }
+            trail={
+              <span className={`font-display text-[15px] font-bold whitespace-nowrap tabular-nums ${isOffer ? 'text-church-emerald' : 'text-church-pos'}`}>
+                {isOffer ? 'Free offer' : `+UGX ${num(Number(p.amount))}`}
+              </span>
+            }
+          />
+        );
+      })}
       <Row lead={<Tile icon={Sparkles} tone="lime" />} title="Free trial" sub={`${day(trialStart)} – ${day(new Date(trialStart.getTime() + 7 * DAY))} · 7 days`} trail={<span className="font-display text-[15px] font-bold">UGX 0</span>} />
     </ListCard>
   );
@@ -700,6 +791,22 @@ export const CouncilChurchPage: React.FC = () => {
         onDone={(p) => {
           setRecordOpen(false);
           setNotice({ ok: true, msg: `Payment recorded. ${i.name} is paid until ${new Date(p.periodEnd).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}.` });
+        }}
+      />
+      <ExtendTrialOfferSheet
+        tenant={t}
+        open={offerOpen}
+        onClose={() => setOfferOpen(false)}
+        onDone={(_updatedTenant, offer) => {
+          setOfferOpen(false);
+          setNotice({
+            ok: true,
+            msg: `Offer applied. ${i.name} now has free access until ${new Date(offer.periodEnd).toLocaleDateString('en-GB', {
+              day: 'numeric',
+              month: 'short',
+              year: 'numeric',
+            })}.`,
+          });
         }}
       />
     </>
@@ -825,6 +932,198 @@ const RecordPaymentSheet: React.FC<{ tenant: Tenant; open: boolean; onClose: () 
       )}
       <button type="button" onClick={save} disabled={busy} className="oc-btn-primary w-full disabled:opacity-60">
         {busy ? <RefreshCw className="w-5 h-5 animate-spin" /> : <Check className="w-5 h-5" />} Record payment &amp; unlock
+      </button>
+      <button type="button" onClick={onClose} className="self-center text-sm font-semibold text-church-muted pb-1">
+        Cancel
+      </button>
+    </MobileSheet>
+  );
+};
+
+/* ── 5. Add offer / Extend a church's trial period ───────────────────────── */
+
+const OFFER_PRESETS = [7, 14, 30, 60] as const;
+
+const ExtendTrialOfferSheet: React.FC<{
+  tenant?: Tenant;
+  tenants?: Tenant[];
+  open: boolean;
+  onClose: () => void;
+  onDone: (updatedTenant: Tenant, offer: SubscriptionPayment) => void;
+}> = ({ tenant, tenants = [], open, onClose, onDone }) => {
+  const [selectedTenantId, setSelectedTenantId] = useState<string>(tenant?.id || tenants[0]?.id || '');
+  const [days, setDays] = useState<number>(14);
+  const [customMode, setCustomMode] = useState(false);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const targetTenant =
+    tenant ?? tenants.find((x) => x.id === selectedTenantId) ?? tenants[0] ?? null;
+
+  const info = targetTenant ? churchInfo(targetTenant) : null;
+  const safeDays = Math.min(365, Math.max(1, Math.floor(Number(days) || 1)));
+
+  const until = useMemo(() => {
+    const now = new Date();
+    const base =
+      info && info.status !== 'paused' && info.st.endsAt > now
+        ? new Date(info.st.endsAt)
+        : now;
+    return new Date(base.getTime() + safeDays * DAY);
+  }, [info, safeDays]);
+
+  const applyOffer = async () => {
+    if (!targetTenant) {
+      setError('Select a church first.');
+      return;
+    }
+    if (!Number.isFinite(days) || days < 1) {
+      setError('Enter at least 1 day to extend.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const res = await CouncilService.extendTrialOffer(targetTenant.id, {
+        days: safeDays,
+        note: note.trim() || undefined,
+      });
+      setNote('');
+      onDone(res.tenant, res.offer);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not apply trial offer.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <MobileSheet
+      open={open}
+      onClose={onClose}
+      title="Add trial offer"
+      subtitle="Extend a church’s free trial or unlock extra days at UGX 0"
+    >
+      {!tenant && tenants.length > 0 && (
+        <label className="flex flex-col gap-1.5">
+          <span className="text-sm font-semibold">Church</span>
+          <select
+            value={targetTenant?.id || ''}
+            onChange={(e) => {
+              setSelectedTenantId(e.target.value);
+              setError('');
+            }}
+            className="oc-field"
+          >
+            {tenants.map((c) => {
+              const ci = churchInfo(c);
+              return (
+                <option key={c.id} value={c.id}>
+                  {ci.name} ({ci.badge[0]})
+                </option>
+              );
+            })}
+          </select>
+        </label>
+      )}
+
+      {targetTenant && info && (
+        <div className="flex items-center gap-3 px-3.5 py-3 rounded-2xl bg-[#F6F7F3]">
+          <ChurchLogo t={targetTenant} size={40} />
+          <span className="flex-1 min-w-0 flex flex-col">
+            <span className="text-[15px] font-semibold truncate">{info.name}</span>
+            <span className="oc-sub truncate">{info.line}</span>
+          </span>
+          <Badge kind={info.badge[1]}>{info.badge[0]}</Badge>
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2">
+        <span className="text-sm font-semibold">Free days to add</span>
+        <div className="grid grid-cols-4 gap-2">
+          {OFFER_PRESETS.map((preset) => {
+            const active = !customMode && days === preset;
+            return (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => {
+                  setCustomMode(false);
+                  setDays(preset);
+                }}
+                aria-pressed={active}
+                className={`h-[46px] rounded-[14px] text-sm font-semibold ${
+                  active
+                    ? 'border-2 border-church-lime bg-[#F1F9E6]'
+                    : 'border-[1.5px] border-[#E2E5DF] bg-white'
+                }`}
+              >
+                +{preset}d
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <button
+            type="button"
+            onClick={() => setCustomMode((v) => !v)}
+            className="text-xs font-semibold text-church-emerald hover:underline"
+          >
+            {customMode ? 'Use preset days' : 'Enter custom number of days'}
+          </button>
+        </div>
+        {customMode && (
+          <label className="flex flex-col gap-1.5">
+            <span className="text-xs font-semibold text-church-muted">Custom days (1 – 365)</span>
+            <input
+              type="number"
+              min={1}
+              max={365}
+              value={days}
+              onChange={(e) => setDays(Math.max(1, Math.min(365, Number(e.target.value) || 1)))}
+              className="oc-field tabular-nums"
+            />
+          </label>
+        )}
+      </div>
+
+      <label className="flex flex-col gap-1.5">
+        <span className="text-sm font-semibold">Offer reason / label (optional)</span>
+        <input
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="e.g. Launch support offer · Onboarding grace period"
+          className="oc-field"
+        />
+      </label>
+
+      <div className="flex justify-between items-center gap-3 px-3.5 py-3 rounded-[14px] bg-[#F1F9E6]">
+        <span className="oc-sub !text-[#3E5B2A]">
+          {info?.status === 'paused'
+            ? `Unlocks ${info.name} right away`
+            : `Adds +${safeDays} free day${safeDays === 1 ? '' : 's'}`}
+        </span>
+        <span className="text-sm font-semibold">
+          Free until{' '}
+          {until.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+        </span>
+      </div>
+
+      {error && (
+        <p role="alert" className="m-0 px-3.5 py-3 rounded-[14px] bg-church-negSoft text-sm text-[#8F1D14]">
+          {error}
+        </p>
+      )}
+
+      <button
+        type="button"
+        onClick={() => void applyOffer()}
+        disabled={busy || !targetTenant}
+        className="oc-btn-primary w-full disabled:opacity-60"
+      >
+        {busy ? <RefreshCw className="w-5 h-5 animate-spin" /> : <Sparkles className="w-5 h-5" />}
+        Apply +{safeDays}-day offer
       </button>
       <button type="button" onClick={onClose} className="self-center text-sm font-semibold text-church-muted pb-1">
         Cancel

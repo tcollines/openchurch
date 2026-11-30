@@ -1530,6 +1530,99 @@ app.post(
   }
 );
 
+// Network Council grants a free trial extension / promotional offer to a church.
+app.post(
+  '/api/platform/tenants/:id/extend-trial',
+  requireTenantAuth,
+  async (req: TenantRequest, res) => {
+    if (req.userRole !== 'PLATFORM_ADMIN') {
+      res.status(403).json({ error: 'Platform Council access required' });
+      return;
+    }
+    try {
+      const tenantId = String(req.params.id);
+      const { days: rawDays, note } = (req.body || {}) as {
+        days?: number;
+        note?: string;
+      };
+      const days = Math.min(365, Math.max(1, Math.floor(Number(rawDays) || 7)));
+      const cleanNote = (note || '').trim();
+      const offerSummary = cleanNote
+        ? `+${days} day${days === 1 ? '' : 's'} · ${cleanNote}`
+        : `+${days} day${days === 1 ? '' : 's'} trial extension`;
+
+      const result = await prisma.$transaction(async (tx) => {
+        const tenant = await tx.tenant.findUnique({ where: { id: tenantId } });
+        if (!tenant) throw Object.assign(new Error('Church not found'), { status: 404 });
+
+        const now = new Date();
+        const isCurrentlyActivePaid =
+          tenant.subscriptionStatus === 'ACTIVE' &&
+          tenant.subscriptionEndsAt &&
+          tenant.subscriptionEndsAt > now;
+
+        const currentEnd = isCurrentlyActivePaid ? tenant.subscriptionEndsAt : tenant.trialEndsAt;
+        const hasFutureWindow =
+          currentEnd &&
+          currentEnd > now &&
+          tenant.subscriptionStatus !== 'PAST_DUE' &&
+          tenant.subscriptionStatus !== 'SUSPENDED';
+
+        const periodStart = hasFutureWindow ? currentEnd : now;
+        const periodEnd = new Date(periodStart.getTime() + days * 24 * 60 * 60 * 1000);
+        const ref = `OFFER-${Date.now().toString(36).toUpperCase()}-${crypto
+          .randomBytes(2)
+          .toString('hex')
+          .toUpperCase()}`;
+
+        const offerRecord = await tx.subscriptionPayment.create({
+          data: {
+            tenantId,
+            amount: 0,
+            currency: tenant.currency || 'UGX',
+            paymentMethod: 'TRIAL_OFFER',
+            referenceNumber: ref,
+            phoneOrAccount: offerSummary.slice(0, 190),
+            status: 'COMPLETED',
+            periodStart,
+            periodEnd,
+            recordedBy: req.userId ?? null,
+            completedAt: now,
+            createdAt: now,
+          },
+        });
+
+        const updated = await tx.tenant.update({
+          where: { id: tenantId },
+          data: isCurrentlyActivePaid
+            ? {
+                status: 'ACTIVE',
+                subscriptionStatus: 'ACTIVE',
+                subscriptionEndsAt: periodEnd,
+              }
+            : {
+                status: 'ACTIVE',
+                subscriptionStatus: 'TRIALING',
+                trialEndsAt: periodEnd,
+              },
+        });
+
+        return { offer: offerRecord, tenant: updated };
+      });
+
+      res.status(201).json({
+        offer: serializeSubscriptionPayment(result.offer),
+        tenant: { ...result.tenant, monthlyFee: Number(result.tenant.monthlyFee) },
+      });
+    } catch (err: unknown) {
+      const status = (err as { status?: number })?.status ?? 400;
+      res.status(status).json({
+        error: err instanceof Error ? err.message : 'Could not extend church trial period',
+      });
+    }
+  }
+);
+
 // ─── 4b. GET STARTED: a new church's pastor finishes setting up ──────────────
 
 const requireChurchAdmin = (req: TenantRequest, res: express.Response): string | null => {

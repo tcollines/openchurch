@@ -2559,6 +2559,54 @@ export const CouncilService = {
       PlatformService.toggleTenantStatus(tenantId);
     }
   },
+
+  /** Grants a free trial extension / promotional offer to a church (Network Council). */
+  async extendTrialOffer(
+    tenantId: string,
+    input: { days: number; note?: string }
+  ): Promise<{ offer: SubscriptionPayment; tenant: Tenant }> {
+    const days = Math.min(365, Math.max(1, Math.floor(Number(input.days) || 7)));
+    const cleanNote = (input.note || '').trim();
+    try {
+      const res = await apiClient.post<{ offer: SubscriptionPayment; tenant: Tenant }>(
+        `/platform/tenants/${tenantId}/extend-trial`,
+        { days, note: cleanNote }
+      );
+      const synced = SubscriptionService.syncPaymentAndTenant(res.offer, res.tenant);
+      return { offer: synced, tenant: res.tenant };
+    } catch (err) {
+      if (!/failed to fetch|networkerror|load failed/i.test(err instanceof Error ? err.message : String(err))) throw err;
+      const tenant = dbCache.tenants.find((t) => t.id === tenantId);
+      if (!tenant) throw new Error('Church not found');
+      const st = SubscriptionService.getState(tenant)!;
+      const now = new Date();
+      const start = st.phase !== 'expired' && st.endsAt > now ? st.endsAt : now;
+      const end = new Date(start.getTime() + days * DAY_MS);
+      const isPaidActive = !st.isTrial && st.phase !== 'expired';
+      const offerSummary = cleanNote
+        ? `+${days} day${days === 1 ? '' : 's'} · ${cleanNote}`
+        : `+${days} day${days === 1 ? '' : 's'} trial extension`;
+      const offer: SubscriptionPayment = {
+        id: uid('offer'),
+        tenantId,
+        amount: 0,
+        currency: tenant.currency || 'UGX',
+        paymentMethod: 'TRIAL_OFFER',
+        referenceNumber: `OFFER-${Date.now().toString(36).toUpperCase()}`,
+        phoneOrAccount: offerSummary,
+        status: 'COMPLETED',
+        periodStart: start.toISOString(),
+        periodEnd: end.toISOString(),
+        completedAt: now.toISOString(),
+        createdAt: now.toISOString(),
+      };
+      const updatedTenant: Tenant = isPaidActive
+        ? { ...tenant, status: 'ACTIVE', subscriptionStatus: 'ACTIVE', subscriptionEndsAt: end.toISOString() }
+        : { ...tenant, status: 'ACTIVE', subscriptionStatus: 'TRIALING', trialEndsAt: end.toISOString() };
+      const synced = SubscriptionService.syncPaymentAndTenant(offer, updatedTenant);
+      return { offer: synced, tenant: updatedTenant };
+    }
+  },
 };
 
 /** The church's shared member list, as managed by Administration and the Head of Airport Stars. */

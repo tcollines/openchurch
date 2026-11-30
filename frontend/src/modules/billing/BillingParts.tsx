@@ -44,10 +44,16 @@ export const PlanCard: React.FC<{ state: SubscriptionState }> = ({ state }) => {
     line = `Expired ${day} · every department is locked until you pay`;
     pct = 100;
   } else if (state.isTrial) {
-    eyebrow = `Free trial · day ${state.trialDay} of ${TRIAL_DAYS}`;
+    eyebrow =
+      state.daysLeft > TRIAL_DAYS
+        ? 'Extended free trial · Network Council offer'
+        : `Free trial · day ${state.trialDay} of ${TRIAL_DAYS}`;
     title = state.daysLeft <= 1 ? 'Your trial ends today' : `${state.daysLeft} days left in your trial`;
     line = `Trial ends ${day} · then UGX ${num(state.fee)} every month`;
-    pct = Math.round((state.trialDay / TRIAL_DAYS) * 100);
+    pct =
+      state.daysLeft > TRIAL_DAYS
+        ? Math.max(8, Math.min(92, Math.round((1 - state.daysLeft / Math.max(state.daysLeft + 7, 30)) * 100)))
+        : Math.round((state.trialDay / TRIAL_DAYS) * 100);
   } else {
     eyebrow = state.phase === 'due' ? 'Payment due soon' : 'Subscription active';
     title = state.phase === 'due' ? `Renews in ${state.daysLeft} day${state.daysLeft === 1 ? '' : 's'}` : `Paid until ${day}`;
@@ -509,34 +515,48 @@ const METHOD_LABEL: Record<SubscriptionPayment['paymentMethod'], string> = {
   AIRTEL_MONEY: 'Airtel Money',
   BANK_TRANSFER: 'Bank transfer',
   VISA: 'Card',
+  CASH: 'Cash',
+  TRIAL_OFFER: 'Council trial offer',
 };
 
 export const BillingHistory: React.FC<{ tenant: Tenant }> = ({ tenant }) => {
   const allPayments = SubscriptionService.getPayments(tenant.id);
-  const completedCount = allPayments.filter((p) => p.status === 'COMPLETED').length;
+  const completedCount = allPayments.filter(
+    (p) => p.status === 'COMPLETED' && Number(p.amount) > 0 && p.paymentMethod !== 'TRIAL_OFFER'
+  ).length;
   const visiblePayments = allPayments.filter((p) => p.status === 'COMPLETED' || p.status === 'PENDING');
-  const trialStart = tenant.trialEndsAt
-    ? new Date(new Date(tenant.trialEndsAt).getTime() - TRIAL_DAYS * 86400000)
-    : new Date(tenant.createdAt);
+  const trialStart = tenant.createdAt ? new Date(tenant.createdAt) : new Date();
   return (
     <ListCard title="Billing history" aside={completedCount ? `${completedCount} paid` : undefined}>
       {visiblePayments.map((p) => {
         const isPending = p.status === 'PENDING';
+        const isOffer = p.paymentMethod === 'TRIAL_OFFER';
         const txDisplay = p.providerReference || p.referenceNumber.slice(0, 8).toUpperCase();
         return (
           <Row
             key={p.id}
-            lead={<Tile icon={Wallet} tone={isPending ? 'amber' : 'green'} />}
+            lead={
+              <Tile
+                icon={isOffer ? Sparkles : Wallet}
+                tone={isPending ? 'amber' : isOffer ? 'lime' : 'green'}
+              />
+            }
             title={
               isPending
                 ? 'Awaiting Mobile Money PIN confirmation'
-                : `${formatDate(p.periodStart)} – ${formatDate(p.periodEnd)}`
+                : isOffer
+                  ? `Trial extended until ${formatDate(p.periodEnd)}`
+                  : `${formatDate(p.periodStart)} – ${formatDate(p.periodEnd)}`
             }
-            sub={`${METHOD_LABEL[p.paymentMethod]} · ${formatDate(p.createdAt)} · Ref ${txDisplay}`}
+            sub={
+              isOffer
+                ? `${p.phoneOrAccount || 'Network Council offer'} · ${formatDate(p.createdAt)}`
+                : `${METHOD_LABEL[p.paymentMethod]} · ${formatDate(p.createdAt)} · Ref ${txDisplay}`
+            }
             trail={
               <span className="flex flex-col items-end">
                 <span className="font-display text-[15px] font-bold tabular-nums">
-                  {p.currency || 'UGX'} {num(p.amount)}
+                  {isOffer ? 'Free' : `${p.currency || 'UGX'} ${num(p.amount)}`}
                 </span>
                 {isPending && (
                   <span className="text-[11px] font-semibold text-church-warn">Pending</span>

@@ -45,7 +45,7 @@ export interface SubscriptionPayment {
   tenantId: string;
   amount: number;
   currency: string;
-  paymentMethod: 'MTN_MOMO' | 'AIRTEL_MONEY' | 'BANK_TRANSFER' | 'VISA';
+  paymentMethod: 'MTN_MOMO' | 'AIRTEL_MONEY' | 'BANK_TRANSFER' | 'VISA' | 'CASH' | 'TRIAL_OFFER';
   referenceNumber: string;
   marzpayUuid?: string | null;
   providerReference?: string | null;
