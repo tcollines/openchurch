@@ -52,12 +52,14 @@ import {
   num,
 } from '@/components/ui/kit';
 import { DepartmentTeamView } from './DepartmentTeamView';
+import { EditTeamMemberSheet, TeamEditTarget } from '@/components/EditPeopleSheets';
 import { useAuth } from '@/context/AuthContext';
 import { useChurchStoreRefresh } from '@/hooks/useChurchStoreRefresh';
 import {
   AttendanceAndMemberService,
   DepartmentService,
   FinanceService,
+  PlatformService,
   AccountabilityService,
   requisitionAsk,
 } from '@/services/churchService';
@@ -180,6 +182,7 @@ export const HodMoreTab: React.FC<{ departmentCode: DepartmentCode; /** For a ch
   const [editingReqId, setEditingReqId] = useState<string | null>(null);
   const [blockedBy, setBlockedBy] = useState<Requisition | null>(null);
   const [accountFor, setAccountFor] = useState<Requisition | null>(null);
+  const [editTeamTarget, setEditTeamTarget] = useState<TeamEditTarget | null>(null);
   const dueAccountability = deptId ? AccountabilityService.dueFor(activeTenantId, deptId) : [];
   const openNewRequisition = () => {
     if (dueAccountability.length) {
@@ -906,6 +909,19 @@ export const HodMoreTab: React.FC<{ departmentCode: DepartmentCode; /** For a ch
                       )}
                       <button
                         type="button"
+                        onClick={() => {
+                          const linkedLogin = sm.userId
+                            ? PlatformService.getUsersForTenant(activeTenantId).find((u) => u.id === sm.userId) ?? null
+                            : null;
+                          setEditTeamTarget({ kind: 'serving', serving: sm, member, login: linkedLogin });
+                        }}
+                        className="p-2.5 rounded-2xl bg-church-canvas text-church-text hover:bg-church-line"
+                        title="Edit team member"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => DepartmentService.removeServingMember(sm.id)}
                         className="p-2 rounded-2xl text-rose-500 hover:bg-church-negSoft"
                         title="Remove from department"
@@ -931,6 +947,12 @@ export const HodMoreTab: React.FC<{ departmentCode: DepartmentCode; /** For a ch
         }}
       />
       <AccountabilitySheet requisition={accountFor} tenantId={activeTenantId} userId={user.id} currency={currency} onClose={() => setAccountFor(null)} />
+      <EditTeamMemberSheet
+        target={editTeamTarget}
+        allowDepartmentChange={user.role === UserRole.ADMIN || user.role === UserRole.PLATFORM_ADMIN}
+        allowSystemRoleChange={user.role === UserRole.ADMIN || user.role === UserRole.PLATFORM_ADMIN}
+        onClose={() => setEditTeamTarget(null)}
+      />
 
       {/* Modal 1: Submit Requisition */}
       <MobileSheet

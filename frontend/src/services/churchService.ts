@@ -774,6 +774,83 @@ export const PlatformService = {
 
     return newUser;
   },
+
+  async updateUser(
+    userId: string,
+    input: {
+      fullName?: string;
+      email?: string;
+      phoneNumber?: string;
+      role?: UserRole;
+      departmentId?: string | null;
+      fellowshipUnitId?: string | null;
+      isActive?: boolean;
+    }
+  ): Promise<{ user: User; invite?: DepartmentInviteResult | null }> {
+    const existing = dbCache.users.find((u) => u.id === userId);
+    if (!existing) throw new Error('Team member login not found');
+
+    const payload = {
+      ...input,
+      ...(input.fullName !== undefined ? { fullName: input.fullName.trim() } : {}),
+      ...(input.email !== undefined ? { email: input.email.trim().toLowerCase() } : {}),
+      ...(input.phoneNumber !== undefined
+        ? { phoneNumber: input.phoneNumber.trim() ? formatPhoneNumber(input.phoneNumber) : '' }
+        : {}),
+    };
+
+    if (payload.email !== undefined) {
+      const conflict = dbCache.users.find(
+        (u) => u.id !== userId && u.email.toLowerCase() === payload.email!.toLowerCase()
+      );
+      if (conflict) {
+        throw new Error(`${payload.email} already has an Open Church login.`);
+      }
+    }
+
+    let serverInvite: DepartmentInviteResult | null = null;
+    let updatedFromServer: User | null = null;
+
+    if (getStoredToken()) {
+      try {
+        const res = await apiClient.patch<{ user: User; invite?: DepartmentInviteResult | null }>(
+          `/users/${userId}`,
+          payload,
+          existing.tenantId ? { tenantId: existing.tenantId } : undefined
+        );
+        updatedFromServer = res.user;
+        serverInvite = res.invite ?? null;
+      } catch (err) {
+        if (!isOffline(err)) throw err;
+      }
+    }
+
+    let finalUser: User = existing;
+    saveDb((draft) => {
+      const idx = draft.users.findIndex((u) => u.id === userId);
+      if (idx >= 0) {
+        draft.users[idx] = {
+          ...draft.users[idx],
+          ...(updatedFromServer ?? payload),
+        };
+        finalUser = draft.users[idx];
+      }
+      // Keep linked church Member record's name & phone aligned
+      const linkedMemberIds = new Set(
+        draft.servingMembers.filter((s) => s.userId === userId).map((s) => s.memberId)
+      );
+      if (linkedMemberIds.size > 0 && (payload.fullName || payload.phoneNumber)) {
+        for (const m of draft.members) {
+          if (linkedMemberIds.has(m.id)) {
+            if (payload.fullName) m.fullName = payload.fullName;
+            if (payload.phoneNumber) m.phoneNumber = payload.phoneNumber;
+          }
+        }
+      }
+    });
+
+    return { user: finalUser, invite: serverInvite };
+  },
 };
 
 // ─── DEPARTMENTS & UNIVERSAL HOD "MORE" SERVICE ───────────────────────────────
@@ -848,6 +925,43 @@ export const DepartmentService = {
       draft.servingMembers.push(record);
     });
     return record;
+  },
+
+  updateServingMember(
+    servingMemberId: string,
+    input: {
+      departmentId?: string;
+      servingRole?: 'HOD' | 'Coordinator' | 'Member';
+      userId?: string | null;
+    }
+  ): ServingMember | null {
+    let result: ServingMember | null = null;
+    saveDb((draft) => {
+      const target = draft.servingMembers.find((s) => s.id === servingMemberId);
+      if (!target) return;
+
+      const nextDeptId = input.departmentId ?? target.departmentId;
+      // Avoid violating unique (departmentId, memberId) if member already serves in target department
+      const duplicateInDept = draft.servingMembers.find(
+        (s) =>
+          s.id !== servingMemberId &&
+          s.departmentId === nextDeptId &&
+          s.memberId === target.memberId
+      );
+      if (duplicateInDept) {
+        if (input.servingRole !== undefined) duplicateInDept.servingRole = input.servingRole;
+        if (input.userId !== undefined) duplicateInDept.userId = input.userId;
+        draft.servingMembers = draft.servingMembers.filter((s) => s.id !== servingMemberId);
+        result = { ...duplicateInDept };
+        return;
+      }
+
+      target.departmentId = nextDeptId;
+      if (input.servingRole !== undefined) target.servingRole = input.servingRole;
+      if (input.userId !== undefined) target.userId = input.userId;
+      result = { ...target };
+    });
+    return result;
   },
 
   removeServingMember(servingMemberId: string): void {
@@ -2814,6 +2928,80 @@ export const MemberDirectoryService = {
     isFirstTimer: boolean;
   }): Promise<Member> {
     return AttendanceAndMemberService.registerMember(input);
+  },
+
+  /** Updates a church member's information across every department and syncs with the server. */
+  async updateMember(
+    memberId: string,
+    input: {
+      fullName: string;
+      phoneNumber: string;
+      gender: 'Male' | 'Female';
+      residence: string;
+      bacentaId?: string | null;
+      campusId?: string | null;
+      isFirstTimer?: boolean;
+    }
+  ): Promise<Member> {
+    const existing = dbCache.members.find((m) => m.id === memberId);
+    if (!existing) throw new Error('Member not found');
+
+    const cleanName = input.fullName.trim();
+    const cleanPhone = formatPhoneNumber(input.phoneNumber.trim());
+    if (!cleanName || !cleanPhone) {
+      throw new Error('Full name and phone number are required.');
+    }
+
+    const patch = {
+      fullName: cleanName,
+      phoneNumber: cleanPhone,
+      gender: input.gender,
+      residence: input.residence.trim() || 'General',
+      bacentaId: input.bacentaId ?? null,
+      ...(input.campusId !== undefined ? { campusId: input.campusId ?? null } : {}),
+      ...(input.isFirstTimer !== undefined ? { isFirstTimer: Boolean(input.isFirstTimer) } : {}),
+    };
+
+    let serverMember: Member | null = null;
+    if (getStoredToken()) {
+      try {
+        const res = await apiClient.patch<{ data: Member }>(`/members/${memberId}`, patch, {
+          tenantId: existing.tenantId,
+        });
+        serverMember = res.data;
+      } catch (err) {
+        if (!isOffline(err)) throw err;
+      }
+    }
+
+    let updated: Member = existing;
+    saveDb((draft) => {
+      const m = draft.members.find((x) => x.id === memberId);
+      if (!m) return;
+      Object.assign(m, patch, serverMember ?? {});
+      updated = { ...m };
+
+      // Keep linked Partner & Team User login name/phone aligned in local cache
+      for (const p of draft.partners) {
+        if (p.memberId === memberId) {
+          p.fullName = updated.fullName;
+          p.phoneNumber = updated.phoneNumber;
+        }
+      }
+      const linkedUserIds = new Set(
+        draft.servingMembers
+          .filter((s) => s.memberId === memberId && s.userId)
+          .map((s) => s.userId as string)
+      );
+      for (const u of draft.users) {
+        if (linkedUserIds.has(u.id) && u.role !== UserRole.PLATFORM_ADMIN) {
+          u.fullName = updated.fullName;
+          u.phoneNumber = updated.phoneNumber;
+        }
+      }
+    });
+
+    return updated;
   },
 
   /** Takes someone off the member list (or puts them back). Their attendance and giving records stay. */

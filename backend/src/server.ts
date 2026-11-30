@@ -2100,6 +2100,181 @@ app.post('/api/users', requireTenantAuth, async (req: TenantRequest, res) => {
   }
 });
 
+// Update a team member's dashboard login (name, Google email, phone, role, department, fellowship unit, active state)
+app.patch('/api/users/:id', requireTenantAuth, async (req: TenantRequest, res) => {
+  try {
+    const userId = String(req.params.id || '').trim();
+    const targetUser = await prisma.user.findUnique({ where: { id: userId } });
+    if (!targetUser || !targetUser.tenantId) {
+      res.status(404).json({ error: 'Team member login not found' });
+      return;
+    }
+    if (targetUser.role === 'PLATFORM_ADMIN' && req.userRole !== 'PLATFORM_ADMIN') {
+      res.status(403).json({ error: 'Cannot modify a Platform Council account' });
+      return;
+    }
+
+    const callerRole = String(req.userRole || '');
+    const isAdminOrCouncil =
+      callerRole === 'PLATFORM_ADMIN' ||
+      (callerRole === 'ADMIN' && req.tenantId === targetUser.tenantId);
+
+    let isAllowedHod = false;
+    if (!isAdminOrCouncil && callerRole.endsWith('_HOD') && req.tenantId === targetUser.tenantId && req.userId) {
+      const caller = await prisma.user.findUnique({
+        where: { id: req.userId },
+        select: { departmentId: true },
+      });
+      if (
+        caller?.departmentId &&
+        targetUser.departmentId === caller.departmentId &&
+        targetUser.role !== 'ADMIN'
+      ) {
+        isAllowedHod = true;
+      }
+    }
+
+    if (!isAdminOrCouncil && !isAllowedHod) {
+      res.status(403).json({ error: 'Only Administration or the Department Head can edit this team member' });
+      return;
+    }
+
+    const {
+      fullName,
+      email,
+      phoneNumber,
+      role,
+      departmentId,
+      fellowshipUnitId,
+      isActive,
+    } = (req.body || {}) as {
+      fullName?: string;
+      email?: string;
+      phoneNumber?: string;
+      role?: UserRole;
+      departmentId?: string | null;
+      fellowshipUnitId?: string | null;
+      isActive?: boolean;
+    };
+
+    const nextEmail =
+      email !== undefined ? String(email).trim().toLowerCase() : targetUser.email.toLowerCase();
+    const nextName = fullName !== undefined ? String(fullName).trim() : targetUser.fullName;
+
+    if (!nextName || !nextEmail || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(nextEmail)) {
+      res.status(400).json({ error: 'Valid full name and Google email are required' });
+      return;
+    }
+
+    if (nextEmail !== targetUser.email.toLowerCase()) {
+      const emailConflict = await prisma.user.findUnique({ where: { email: nextEmail } });
+      if (emailConflict && emailConflict.id !== targetUser.id) {
+        res.status(409).json({ error: `${nextEmail} already has an Open Church login` });
+        return;
+      }
+    }
+
+    // Prevent self-lockout for the signed-in Administrator
+    if (targetUser.id === req.userId) {
+      if (role !== undefined && targetUser.role === 'ADMIN' && role !== 'ADMIN') {
+        res.status(400).json({ error: 'You cannot remove your own Administrator role' });
+        return;
+      }
+      if (isActive === false) {
+        res.status(400).json({ error: 'You cannot deactivate your own account' });
+        return;
+      }
+    }
+
+    let nextRole: UserRole = targetUser.role;
+    if (role !== undefined && role !== 'PLATFORM_ADMIN') {
+      if (!isAdminOrCouncil && role === 'ADMIN') {
+        res.status(403).json({ error: 'Only the Church Administrator can assign Administrator access' });
+        return;
+      }
+      nextRole = role;
+    }
+
+    const tenantId = targetUser.tenantId;
+    const resolvedDept =
+      departmentId === undefined
+        ? undefined
+        : departmentId
+          ? await prisma.department.findFirst({ where: { id: departmentId, tenantId } })
+          : null;
+
+    const resolvedUnit =
+      fellowshipUnitId === undefined
+        ? undefined
+        : asClientUuid(fellowshipUnitId)
+          ? await prisma.fellowshipUnit.findFirst({ where: { id: String(fellowshipUnitId), tenantId } })
+          : null;
+
+    const emailChanged = nextEmail !== targetUser.email.toLowerCase();
+
+    const updatedUser = await prisma.user.update({
+      where: { id: targetUser.id },
+      data: {
+        fullName: nextName,
+        email: nextEmail,
+        ...(phoneNumber !== undefined ? { phoneNumber: String(phoneNumber).trim() } : {}),
+        role: nextRole,
+        ...(resolvedDept !== undefined ? { departmentId: resolvedDept ? resolvedDept.id : null } : {}),
+        ...(resolvedUnit !== undefined ? { fellowshipUnitId: resolvedUnit ? resolvedUnit.id : null } : {}),
+        ...(isActive !== undefined ? { isActive: Boolean(isActive) } : {}),
+      },
+    });
+
+    // Keep any linked church Member record's name & phone aligned when updated from team login
+    const linkedServing = await prisma.servingMember.findMany({
+      where: { tenantId, userId: updatedUser.id },
+      select: { memberId: true },
+    });
+    if (linkedServing.length > 0 && (fullName !== undefined || phoneNumber !== undefined)) {
+      const memberIds = [...new Set(linkedServing.map((s) => s.memberId))];
+      await prisma.member.updateMany({
+        where: { tenantId, id: { in: memberIds } },
+        data: {
+          ...(fullName !== undefined ? { fullName: nextName } : {}),
+          ...(phoneNumber !== undefined && String(phoneNumber).trim()
+            ? { phoneNumber: String(phoneNumber).trim() }
+            : {}),
+        },
+      });
+    }
+
+    let invite = null;
+    if (emailChanged && updatedUser.isActive) {
+      await clearUnconfirmedSupabaseAuthUser(updatedUser.email);
+      const [tenant, dept] = await Promise.all([
+        prisma.tenant.findUnique({ where: { id: tenantId } }),
+        updatedUser.departmentId
+          ? prisma.department.findUnique({ where: { id: updatedUser.departmentId } })
+          : Promise.resolve(null),
+      ]);
+      if (tenant) {
+        invite = await sendDepartmentLeaderInvite({
+          fullName: updatedUser.fullName,
+          email: updatedUser.email,
+          churchName: tenant.name,
+          departmentName: dept?.name,
+          role: updatedUser.role,
+          tenantId,
+          appOrigin: resolveFrontendOrigin(req),
+        });
+      }
+    }
+
+    const { passwordHash: _pw, ...safeUser } = updatedUser;
+    void _pw;
+    res.json({ user: safeUser, invite });
+  } catch (err: unknown) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Could not update team member details',
+    });
+  }
+});
+
 // ─── 5. MEMBERS, CHILDREN, SERVICES & CHECK-IN (AIRPORT STARS & KIDS) ─────────
 
 const CLIENT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -2130,6 +2305,74 @@ app.post('/api/members', requireTenantAuth, async (req: TenantRequest, res) => {
     },
   });
   res.status(201).json({ data: member });
+});
+
+// Edit a church member's profile details (name, phone, gender, residence/area, bacenta, campus, first-timer status)
+app.patch('/api/members/:id', requireTenantAuth, async (req: TenantRequest, res) => {
+  try {
+    const tenantId = resolveTargetTenantId(req);
+    const existing = await prisma.member.findUnique({ where: { id: String(req.params.id) } });
+    if (!existing || (req.userRole !== 'PLATFORM_ADMIN' && existing.tenantId !== tenantId)) {
+      res.status(404).json({ error: 'Member not found' });
+      return;
+    }
+
+    const { fullName, phoneNumber, gender, residence, bacentaId, campusId, isFirstTimer } = (req.body ||
+      {}) as {
+      fullName?: string;
+      phoneNumber?: string;
+      gender?: string;
+      residence?: string;
+      bacentaId?: string | null;
+      campusId?: string | null;
+      isFirstTimer?: boolean;
+    };
+
+    const nextName = fullName !== undefined ? String(fullName).trim() : existing.fullName;
+    const nextPhone = phoneNumber !== undefined ? String(phoneNumber).trim() : existing.phoneNumber;
+    if (!nextName || !nextPhone) {
+      res.status(400).json({ error: 'Full name and phone number are required' });
+      return;
+    }
+
+    const member = await prisma.member.update({
+      where: { id: existing.id },
+      data: {
+        fullName: nextName,
+        phoneNumber: nextPhone,
+        ...(gender === 'Male' || gender === 'Female' ? { gender } : {}),
+        ...(residence !== undefined ? { residence: String(residence).trim() || 'General' } : {}),
+        ...(bacentaId !== undefined ? { bacentaId: asClientUuid(bacentaId) || null } : {}),
+        ...(campusId !== undefined ? { campusId: asClientUuid(campusId) || null } : {}),
+        ...(isFirstTimer !== undefined ? { isFirstTimer: Boolean(isFirstTimer) } : {}),
+      },
+    });
+
+    // Keep linked team User logins and Partner profiles synced with updated name & phone
+    const linkedServing = await prisma.servingMember.findMany({
+      where: { tenantId: existing.tenantId, memberId: existing.id, userId: { not: null } },
+      select: { userId: true },
+    });
+    const linkedUserIds = [...new Set(linkedServing.map((s) => s.userId).filter(Boolean))] as string[];
+    await Promise.all([
+      linkedUserIds.length > 0
+        ? prisma.user.updateMany({
+            where: { id: { in: linkedUserIds }, tenantId: existing.tenantId, role: { not: 'PLATFORM_ADMIN' } },
+            data: { fullName: nextName, phoneNumber: nextPhone },
+          })
+        : Promise.resolve(),
+      prisma.partner.updateMany({
+        where: { tenantId: existing.tenantId, memberId: existing.id },
+        data: { fullName: nextName, phoneNumber: nextPhone },
+      }),
+    ]);
+
+    res.json({ data: member });
+  } catch (err: unknown) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Could not update member information',
+    });
+  }
 });
 
 // Remove a member from (or restore them to) the church's member list. Records are kept.

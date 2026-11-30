@@ -20,6 +20,7 @@ import {
   KeyRound,
   LogOut,
   MessageCircle,
+  Pencil,
   Phone,
   Plane,
   Receipt,
@@ -72,7 +73,9 @@ import {
   WorkflowStatus,
 } from '@/shared/enums';
 import { formatDate, getWhatsAppLink, ROLE_LABELS } from '@/shared/formatters';
+import { Member } from '@/shared/types';
 import { MobileSheet, SelectInput, TextInput } from '@/components/ui/FormControls';
+import { EditMemberSheet, EditTeamMemberSheet, TeamEditTarget } from '@/components/EditPeopleSheets';
 import { HodMoreTab } from '@/components/hod-more/HodMoreTab';
 import { SubscriptionPage } from '@/modules/billing/SubscriptionPage';
 import { DueBanner } from '@/modules/billing/BillingParts';
@@ -571,6 +574,8 @@ const AdminMembersAndServicesTab: React.FC = () => {
   const [mode, setMode] = useState<'members' | 'by-service'>('members');
   const [search, setSearch] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [editingMember, setEditingMember] = useState<Member | null>(null);
+  const [memberNotice, setMemberNotice] = useState('');
 
   const services = AttendanceAndMemberService.getServices(activeTenantId);
   const members = AttendanceAndMemberService.getMembers(activeTenantId);
@@ -615,37 +620,56 @@ const AdminMembersAndServicesTab: React.FC = () => {
     const pct = pctFor(selectedMember.id);
     return (
       <>
-        <div>
+        <div className="flex items-center justify-between gap-2">
           <button type="button" onClick={() => setSelectedMemberId(null)} className="inline-flex items-center gap-2.5 text-sm text-church-muted">
             <span className="w-11 h-11 rounded-full bg-white flex items-center justify-center text-church-text">
               <ChevronLeft className="w-5 h-5" />
             </span>
             Members
           </button>
+          <button
+            type="button"
+            onClick={() => setEditingMember(selectedMember)}
+            className="oc-btn-dark !h-10 !px-4 !text-sm"
+          >
+            <Pencil className="w-4 h-4 text-church-lime" /> Edit member
+          </button>
         </div>
+        {memberNotice && (
+          <p role="status" className="m-0 px-3.5 py-2.5 rounded-2xl bg-church-posSoft text-sm font-semibold text-[#0E5A37]">
+            {memberNotice}
+          </p>
+        )}
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 lg:gap-5 items-start">
           <Card className="lg:col-span-2 !gap-4">
             <div className="flex items-center gap-3.5">
               <Avatar name={selectedMember.fullName} size={56} />
-              <span className="min-w-0 flex flex-col gap-0.5">
+              <span className="min-w-0 flex-1 flex flex-col gap-0.5">
                 <span className="font-display text-2xl font-bold leading-tight">{selectedMember.fullName}</span>
                 <span className="oc-sub">
                   {prettyPhone(selectedMember.phoneNumber)} · {selectedMember.residence}
                 </span>
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              <a href={`tel:${selectedMember.phoneNumber}`} className="oc-btn !h-12 bg-church-canvas text-church-text no-underline">
-                <Phone className="w-[18px] h-[18px]" /> Call
+            <div className="grid grid-cols-3 gap-2">
+              <a href={`tel:${selectedMember.phoneNumber}`} className="oc-btn !h-11 !px-2 !text-sm bg-church-canvas text-church-text no-underline">
+                <Phone className="w-4 h-4" /> Call
               </a>
               <a
                 href={getWhatsAppLink(selectedMember.phoneNumber)}
                 target="_blank"
                 rel="noreferrer"
-                className="oc-btn !h-12 bg-church-posSoft text-[#0E5A37] no-underline"
+                className="oc-btn !h-11 !px-2 !text-sm bg-church-posSoft text-[#0E5A37] no-underline"
               >
-                <MessageCircle className="w-[18px] h-[18px]" /> WhatsApp
+                <MessageCircle className="w-4 h-4" /> WhatsApp
               </a>
+              <button
+                type="button"
+                onClick={() => setEditingMember(selectedMember)}
+                className="oc-btn !h-11 !px-2 !text-sm bg-church-forest text-white"
+              >
+                <Pencil className="w-4 h-4 text-church-lime" /> Edit
+              </button>
             </div>
             <div className="pt-3 border-t border-church-line">
               <Stats
@@ -679,6 +703,15 @@ const AdminMembersAndServicesTab: React.FC = () => {
             </div>
           </section>
         </div>
+        <EditMemberSheet
+          member={editingMember}
+          onClose={() => setEditingMember(null)}
+          onSaved={(updated) => {
+            setEditingMember(null);
+            setMemberNotice(`${updated.fullName}’s information was updated.`);
+            setTimeout(() => setMemberNotice(''), 4000);
+          }}
+        />
       </>
     );
   }
@@ -707,6 +740,12 @@ const AdminMembersAndServicesTab: React.FC = () => {
         />
       </div>
 
+      {memberNotice && (
+        <p role="status" className="m-0 px-3.5 py-2.5 rounded-2xl bg-church-posSoft text-sm font-semibold text-[#0E5A37]">
+          {memberNotice}
+        </p>
+      )}
+
       {mode === 'members' ? (
         <>
           <SearchField value={search} onChange={setSearch} placeholder="Search name, phone or area" />
@@ -722,8 +761,22 @@ const AdminMembersAndServicesTab: React.FC = () => {
                   title={m.fullName}
                   sub={`${prettyPhone(m.phoneNumber)} · ${m.residence}`}
                   trail={
-                    <span className="w-[92px] sm:w-40 shrink-0">
-                      <MiniBar pct={pctFor(m.id)} />
+                    <span className="flex items-center gap-2.5 shrink-0">
+                      <span className="w-[76px] sm:w-36 shrink-0">
+                        <MiniBar pct={pctFor(m.id)} />
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditingMember(m);
+                        }}
+                        aria-label={`Edit ${m.fullName}`}
+                        title="Edit member"
+                        className="w-9 h-9 rounded-xl bg-church-canvas hover:bg-church-line text-church-text flex items-center justify-center shrink-0"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
                     </span>
                   }
                 />
@@ -751,6 +804,7 @@ const AdminMembersAndServicesTab: React.FC = () => {
             {members.map((m) => (
               <Row
                 key={m.id}
+                onClick={() => setSelectedMemberId(m.id)}
                 lead={<Avatar name={m.fullName} />}
                 title={m.fullName}
                 sub={`${prettyPhone(m.phoneNumber)} · ${m.residence}`}
@@ -760,6 +814,16 @@ const AdminMembersAndServicesTab: React.FC = () => {
           </ListCard>
         </>
       )}
+
+      <EditMemberSheet
+        member={editingMember}
+        onClose={() => setEditingMember(null)}
+        onSaved={(updated) => {
+          setEditingMember(null);
+          setMemberNotice(`${updated.fullName}’s information was updated.`);
+          setTimeout(() => setMemberNotice(''), 4000);
+        }}
+      />
     </>
   );
 };
@@ -865,6 +929,8 @@ const AdminServingMembersTab: React.FC = () => {
   const [deptFilter, setDeptFilter] = useState('ALL');
 
   const [assignOpen, setAssignOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<TeamEditTarget | null>(null);
+  const [teamNotice, setTeamNotice] = useState('');
   const [memberId, setMemberId] = useState(members[0]?.id || '');
   const [deptId, setDeptId] = useState(departments[0]?.id || '');
   const [servingRole, setServingRole] = useState<'HOD' | 'Coordinator' | 'Member'>('Member');
@@ -903,78 +969,167 @@ const AdminServingMembersTab: React.FC = () => {
   };
 
 
+  const linkedLoginIds = new Set(serving.map((sm) => sm.userId).filter(Boolean) as string[]);
+  const standaloneLogins = tenantUsers.filter(
+    (u) => !linkedLoginIds.has(u.id) && (deptFilter === 'ALL' || u.departmentId === deptFilter)
+  );
   const shown = serving.filter((sm) => deptFilter === 'ALL' || sm.departmentId === deptFilter);
-  const deptsWithPeople = departments.filter((d) => serving.some((sm) => sm.departmentId === d.id));
+  const deptsWithPeople = departments.filter(
+    (d) => serving.some((sm) => sm.departmentId === d.id) || tenantUsers.some((u) => u.departmentId === d.id)
+  );
 
   return (
     <>
       <PageHeader
         title="Serving team"
-        subtitle={`${serving.length} people serving · ${tenantUsers.length} dashboard logins.`}
+        subtitle={`${serving.length} people serving · ${tenantUsers.length} dashboard logins. Tap anyone to edit.`}
         actions={
           <button type="button" onClick={() => setAssignOpen(true)} className="oc-btn-dark">
             <UserPlus className="w-[18px] h-[18px] text-church-lime" /> Add to a team
           </button>
         }
       />
+      {teamNotice && (
+        <p role="status" className="m-0 px-3.5 py-2.5 rounded-2xl bg-church-posSoft text-sm font-semibold text-[#0E5A37]">
+          {teamNotice}
+        </p>
+      )}
       <Chips
         items={[
-          { value: 'ALL', label: 'All', count: serving.length },
+          { value: 'ALL', label: 'All', count: serving.length + tenantUsers.filter((u) => !linkedLoginIds.has(u.id)).length },
           ...deptsWithPeople.map((d) => ({
             value: d.id,
             label: DEPT_SHORT[d.code] ?? d.name,
-            count: serving.filter((sm) => sm.departmentId === d.id).length,
+            count:
+              serving.filter((sm) => sm.departmentId === d.id).length +
+              tenantUsers.filter((u) => !linkedLoginIds.has(u.id) && u.departmentId === d.id).length,
           })),
         ]}
         value={deptFilter}
         onChange={setDeptFilter}
       />
-      {shown.length === 0 ? (
+      {shown.length === 0 && standaloneLogins.length === 0 ? (
         <EmptyState icon={Users} title="No one serving here yet" />
       ) : (
-        <ListCard>
-          {shown.map((sm) => {
-            const m = members.find((x) => x.id === sm.memberId);
-            if (!m) return null;
-            const d = departments.find((x) => x.id === sm.departmentId);
-            const meta = d ? DEPT_META[d.code] : undefined;
-            const login = tenantUsers.find((u) => u.id === sm.userId);
-            const attended = allAtt.filter((a) => a.memberId === m.id).length;
-            return (
-              <Row
-                key={sm.id}
-                lead={<Avatar name={m.fullName} />}
-                title={m.fullName}
-                sub={
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <span className="w-2 h-2 rounded-full shrink-0" style={{ background: meta?.dot ?? '#5C655E' }} />
-                    <span className="truncate">
-                      {d ? DEPT_SHORT[d.code] ?? d.name : ''}
-                      <span className="hidden sm:inline">
-                        {' '}
-                        · {attended} of {services.length} services{login ? ` · ${login.email}` : ''}
+        <div className="flex flex-col gap-4">
+          {shown.length > 0 && (
+            <ListCard title={standaloneLogins.length > 0 ? 'Serving team' : undefined}>
+              {shown.map((sm) => {
+                const m = members.find((x) => x.id === sm.memberId);
+                if (!m) return null;
+                const d = departments.find((x) => x.id === sm.departmentId);
+                const meta = d ? DEPT_META[d.code] : undefined;
+                const login = tenantUsers.find((u) => u.id === sm.userId) ?? null;
+                const attended = allAtt.filter((a) => a.memberId === m.id).length;
+                return (
+                  <Row
+                    key={sm.id}
+                    onClick={() => setEditTarget({ kind: 'serving', serving: sm, member: m, login })}
+                    lead={<Avatar name={m.fullName} />}
+                    title={m.fullName}
+                    sub={
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="w-2 h-2 rounded-full shrink-0" style={{ background: meta?.dot ?? '#5C655E' }} />
+                        <span className="truncate">
+                          {d ? DEPT_SHORT[d.code] ?? d.name : ''}
+                          <span className="hidden sm:inline">
+                            {' '}
+                            · {attended} of {services.length} services{login ? ` · ${login.email}` : ''}
+                          </span>
+                        </span>
                       </span>
-                    </span>
-                  </span>
-                }
-                trail={
-                  sm.servingRole === 'HOD' ? (
-                    <Badge kind="ink">
-                      <span className="text-church-lime">HOD</span>
-                    </Badge>
-                  ) : sm.servingRole === 'Coordinator' ? (
-                    <Badge>Coordinator</Badge>
-                  ) : login ? (
-                    <span title={`Signs in as ${login.email}`} className="text-church-muted">
-                      <KeyRound className="w-[18px] h-[18px]" aria-label="Has a login" />
-                    </span>
-                  ) : undefined
-                }
-              />
-            );
-          })}
-        </ListCard>
+                    }
+                    trail={
+                      <span className="flex items-center gap-2 shrink-0">
+                        {sm.servingRole === 'HOD' ? (
+                          <Badge kind="ink">
+                            <span className="text-church-lime">HOD</span>
+                          </Badge>
+                        ) : sm.servingRole === 'Coordinator' ? (
+                          <Badge>Coordinator</Badge>
+                        ) : login ? (
+                          <span title={`Signs in as ${login.email}`} className="text-church-muted">
+                            <KeyRound className="w-[18px] h-[18px]" aria-label="Has a login" />
+                          </span>
+                        ) : null}
+                        <span
+                          aria-hidden="true"
+                          className="w-8 h-8 rounded-xl bg-church-canvas text-church-text flex items-center justify-center"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </span>
+                      </span>
+                    }
+                  />
+                );
+              })}
+            </ListCard>
+          )}
+
+          {standaloneLogins.length > 0 && (
+            <ListCard title="Dashboard logins & leaders" aside={`${standaloneLogins.length}`}>
+              {standaloneLogins.map((u) => {
+                const d = departments.find((x) => x.id === u.departmentId);
+                const meta = d ? DEPT_META[d.code] : undefined;
+                return (
+                  <Row
+                    key={u.id}
+                    onClick={() => setEditTarget({ kind: 'login', login: u })}
+                    lead={<Avatar name={u.fullName} />}
+                    title={u.fullName}
+                    sub={
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="w-2 h-2 rounded-full shrink-0" style={{ background: meta?.dot ?? '#116B43' }} />
+                        <span className="truncate">
+                          {ROLE_LABELS[u.role] || u.role} · {u.email}
+                        </span>
+                      </span>
+                    }
+                    trail={
+                      <span className="flex items-center gap-2 shrink-0">
+                        {!u.isActive ? (
+                          <Badge kind="warn">Paused</Badge>
+                        ) : u.role === UserRole.ADMIN ? (
+                          <Badge kind="lime">Admin</Badge>
+                        ) : u.role.endsWith('_HOD') ? (
+                          <Badge kind="ink">
+                            <span className="text-church-lime">HOD</span>
+                          </Badge>
+                        ) : (
+                          <KeyRound className="w-4 h-4 text-church-muted" />
+                        )}
+                        <span
+                          aria-hidden="true"
+                          className="w-8 h-8 rounded-xl bg-church-canvas text-church-text flex items-center justify-center"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </span>
+                      </span>
+                    }
+                  />
+                );
+              })}
+            </ListCard>
+          )}
+        </div>
       )}
+
+      <EditTeamMemberSheet
+        target={editTarget}
+        allowDepartmentChange
+        allowSystemRoleChange
+        onClose={() => setEditTarget(null)}
+        onSaved={(msg) => {
+          setEditTarget(null);
+          setTeamNotice(msg);
+          setTimeout(() => setTeamNotice(''), 4000);
+        }}
+        onRemoved={(msg) => {
+          setEditTarget(null);
+          setTeamNotice(msg);
+          setTimeout(() => setTeamNotice(''), 4000);
+        }}
+      />
 
       <MobileSheet
         open={assignOpen}

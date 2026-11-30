@@ -10,6 +10,7 @@ import {
   GraduationCap,
   HeartPulse,
   Home,
+  Pencil,
   Phone,
   Plane,
   Send,
@@ -25,6 +26,7 @@ import { customDeptLook } from '@/shared/deptLook';
 import { DepartmentCode, RequisitionStatus, WorkflowStatus } from '@/shared/enums';
 import { Avatar, Badge, BadgeKind, Card, Chips, EmptyState, ListCard, MiniBar, num, PageHeader, Row, Stats, Tile, TileTone } from '@/components/ui/kit';
 import { BackRow } from '@/modules/platform/CouncilPages';
+import { EditTeamMemberSheet, TeamEditTarget } from '@/components/EditPeopleSheets';
 import { EditStep } from '@/modules/setup/SetupPage';
 import { Activity, DEPT_DASHBOARD, INSPECT_KEYS, inspectDepartment } from './insights';
 
@@ -586,10 +588,21 @@ export const TeamAttendancePage: React.FC = () => {
   const navigate = useNavigate();
   const { tenant } = useAuth();
   const [dept, setDept] = useState<string>('all');
+  const [editTarget, setEditTarget] = useState<TeamEditTarget | null>(null);
+  const [notice, setNotice] = useState('');
   if (!tenant) return null;
+  const db = readStore();
   const a = teamAttendance(tenant.id);
   const codes = [...new Set(a.people.map((p) => p.deptCode))].filter(Boolean);
   const shown = a.people.filter((p) => dept === 'all' || p.deptCode === dept);
+  const openEditForPerson = (servingId: string) => {
+    const sm = db.servingMembers.find((s) => s.id === servingId);
+    if (!sm) return;
+    const m = db.members.find((x) => x.id === sm.memberId);
+    if (!m) return;
+    const login = sm.userId ? db.users.find((u) => u.id === sm.userId) ?? null : null;
+    setEditTarget({ kind: 'serving', serving: sm, member: m, login });
+  };
   const card = (
     <Dark>
       <Eyebrow text={`Whole team · last ${a.services} service${a.services === 1 ? '' : 's'}`} aside={`${a.people.length} serving`} />
@@ -619,10 +632,24 @@ export const TeamAttendancePage: React.FC = () => {
         value={dept}
         onChange={setDept}
       />
-      <ListCard title="Each person" aside={`Last ${a.services} services`}>
+      <ListCard title="Each person" aside={`Last ${a.services} services · tap to edit`}>
         {shown.length ? (
           shown.map((p) => (
-            <Row key={p.id} lead={<Avatar name={p.name} />} title={p.name} sub={`${DEPT_LOOK[p.deptCode]?.label ?? 'Team'} · ${p.served} of ${p.of}`} trail={<MiniBar pct={p.pct} />} />
+            <Row
+              key={p.id}
+              onClick={() => openEditForPerson(p.id)}
+              lead={<Avatar name={p.name} />}
+              title={p.name}
+              sub={`${DEPT_LOOK[p.deptCode]?.label ?? 'Team'} · ${p.served} of ${p.of}`}
+              trail={
+                <span className="flex items-center gap-2.5 shrink-0">
+                  <MiniBar pct={p.pct} />
+                  <span className="w-8 h-8 rounded-xl bg-church-canvas text-church-text flex items-center justify-center">
+                    <Pencil className="w-3.5 h-3.5" />
+                  </span>
+                </span>
+              }
+            />
           ))
         ) : (
           <p className="py-4 oc-sub">No one serving here yet.</p>
@@ -638,7 +665,12 @@ export const TeamAttendancePage: React.FC = () => {
   return (
     <>
       <BackRow label="More" onClick={() => navigate('/admin/more')} />
-      <PageHeader title="Team & duty" subtitle="Attendance for everyone serving." actions={add} />
+      <PageHeader title="Team & duty" subtitle="Attendance for everyone serving. Tap anyone to edit." actions={add} />
+      {notice && (
+        <p role="status" className="m-0 px-3.5 py-2.5 rounded-2xl bg-church-posSoft text-sm font-semibold text-[#0E5A37]">
+          {notice}
+        </p>
+      )}
       <div className="md:hidden flex flex-col gap-4">
         {card}
         {list}
@@ -647,6 +679,22 @@ export const TeamAttendancePage: React.FC = () => {
         <div className="flex-[2] min-w-0 sticky top-6">{card}</div>
         <div className="flex-[3] min-w-0 flex flex-col gap-4">{list}</div>
       </div>
+      <EditTeamMemberSheet
+        target={editTarget}
+        allowDepartmentChange
+        allowSystemRoleChange
+        onClose={() => setEditTarget(null)}
+        onSaved={(msg) => {
+          setEditTarget(null);
+          setNotice(msg);
+          setTimeout(() => setNotice(''), 4000);
+        }}
+        onRemoved={(msg) => {
+          setEditTarget(null);
+          setNotice(msg);
+          setTimeout(() => setNotice(''), 4000);
+        }}
+      />
     </>
   );
 };

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Home, Phone, MessageCircle, Trash2, UserPlus, Users } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Home, Pencil, Phone, MessageCircle, Trash2, UserPlus, Users } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useChurchStoreRefresh } from '@/hooks/useChurchStoreRefresh';
 import { AttendanceAndMemberService, FellowshipService, MemberDirectoryService, readStore } from '@/services/churchService';
@@ -9,6 +9,7 @@ import { FellowshipUnit, Member } from '@/shared/types';
 import { getWhatsAppLink } from '@/shared/formatters';
 import { Avatar, Badge, Card, Chips, ContactButtons, EmptyState, PageHeader, SearchField, Stats } from '@/components/ui/kit';
 import { MobileSheet, PhoneInput, SelectInput, TextInput } from '@/components/ui/FormControls';
+import { EditMemberSheet } from '@/components/EditPeopleSheets';
 import { BackRow } from '@/modules/platform/CouncilPages';
 
 const DAY = 864e5;
@@ -209,7 +210,7 @@ const RemoveMemberSheet: React.FC<{ member: Member | null; onClose: () => void; 
 
 /* ── Profile (shared by the phone page and the desktop side panel) ──────── */
 
-const Profile: React.FC<{ info: Info; services: number; compact?: boolean; onRemove: () => void }> = ({ info, services, compact, onRemove }) => {
+const Profile: React.FC<{ info: Info; services: number; compact?: boolean; onEdit: () => void; onRemove: () => void }> = ({ info, services, compact, onEdit, onRemove }) => {
   const { m } = info;
   const pct = services ? Math.round((info.attended / services) * 100) : 0;
   const bacenta = m.bacentaId ? readStore().fellowshipUnits.find((u) => u.id === m.bacentaId)?.name : null;
@@ -232,13 +233,16 @@ const Profile: React.FC<{ info: Info; services: number; compact?: boolean; onRem
         {compact && <ContactButtons phone={m.phoneNumber} name={m.fullName} />}
       </div>
       {!compact && (
-        <div className="flex gap-2.5">
-          <a href={`tel:${m.phoneNumber}`} className="oc-press flex-1 h-[46px] rounded-[14px] bg-church-canvas text-church-text flex items-center justify-center gap-2 font-bold text-[15px]">
-            <Phone className="w-[18px] h-[18px]" /> Call
+        <div className="grid grid-cols-3 gap-2">
+          <a href={`tel:${m.phoneNumber}`} className="oc-press h-[46px] rounded-[14px] bg-church-canvas text-church-text flex items-center justify-center gap-1.5 font-bold text-sm">
+            <Phone className="w-[17px] h-[17px]" /> Call
           </a>
-          <a href={getWhatsAppLink(m.phoneNumber, '')} target="_blank" rel="noreferrer" className="oc-press flex-1 h-[46px] rounded-[14px] bg-[#E3F1D4] text-[#2F5D10] flex items-center justify-center gap-2 font-bold text-[15px]">
-            <MessageCircle className="w-[18px] h-[18px]" /> WhatsApp
+          <a href={getWhatsAppLink(m.phoneNumber, '')} target="_blank" rel="noreferrer" className="oc-press h-[46px] rounded-[14px] bg-[#E3F1D4] text-[#2F5D10] flex items-center justify-center gap-1.5 font-bold text-sm">
+            <MessageCircle className="w-[17px] h-[17px]" /> WhatsApp
           </a>
+          <button type="button" onClick={onEdit} className="oc-press h-[46px] rounded-[14px] bg-church-forest text-white flex items-center justify-center gap-1.5 font-bold text-sm">
+            <Pencil className="w-[16px] h-[16px] text-church-lime" /> Edit
+          </button>
         </div>
       )}
       <div className="pt-3 border-t border-church-line">
@@ -261,6 +265,11 @@ const Profile: React.FC<{ info: Info; services: number; compact?: boolean; onRem
         </div>
       ))}
     </div>
+  );
+  const editBtn = (
+    <button type="button" onClick={onEdit} className="oc-btn-dark w-full">
+      <Pencil className="w-[18px] h-[18px] text-church-lime" /> Edit member details
+    </button>
   );
   const remove = (
     <button type="button" onClick={onRemove} className="oc-btn w-full bg-white text-church-neg border-[1.5px] border-[#F4C7C3]">
@@ -288,6 +297,7 @@ const Profile: React.FC<{ info: Info; services: number; compact?: boolean; onRem
           </div>
         )}
         {detailRows}
+        {editBtn}
         {remove}
       </Card>
     );
@@ -296,7 +306,12 @@ const Profile: React.FC<{ info: Info; services: number; compact?: boolean; onRem
     <>
       <Card>{head}</Card>
       <Card>
-        <span className="oc-h2">Details</span>
+        <div className="flex items-center justify-between gap-2">
+          <span className="oc-h2">Details</span>
+          <button type="button" onClick={onEdit} className="inline-flex items-center gap-1.5 text-xs font-semibold text-church-emerald hover:underline">
+            <Pencil className="w-3.5 h-3.5" /> Edit
+          </button>
+        </div>
         <div className="-mt-3">{detailRows}</div>
       </Card>
       <Card>
@@ -377,6 +392,7 @@ export const AirportMembersPage: React.FC = () => {
   const [bac, setBac] = useState('');
   const [q, setQ] = useState('');
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Member | null>(null);
   const [removing, setRemoving] = useState<Member | null>(null);
   const [selected, setSelected] = useState<string>('');
   const [notice, setNotice] = useState<Notice>((location.state as { notice?: Notice } | null)?.notice ?? null);
@@ -585,7 +601,7 @@ export const AirportMembersPage: React.FC = () => {
         </div>
         {sel && (
           <div className="hidden md:block flex-[2] min-w-0 sticky top-6">
-            <Profile info={sel} services={services} compact onRemove={() => setRemoving(sel.m)} />
+            <Profile info={sel} services={services} compact onEdit={() => setEditing(sel.m)} onRemove={() => setRemoving(sel.m)} />
           </div>
         )}
       </div>
@@ -596,6 +612,14 @@ export const AirportMembersPage: React.FC = () => {
           setAdding(false);
           setSelected(m.id);
           setNotice({ text: `${m.fullName} was added to members.` });
+        }}
+      />
+      <EditMemberSheet
+        member={editing}
+        onClose={() => setEditing(null)}
+        onSaved={(m) => {
+          setEditing(null);
+          setNotice({ text: `${m.fullName}’s information was updated.` });
         }}
       />
       <RemoveMemberSheet
@@ -618,7 +642,9 @@ export const AirportMemberPage: React.FC = () => {
   const { id = '' } = useParams();
   const { tenant } = useAuth();
   const navigate = useNavigate();
+  const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState('');
   if (!tenant) return null;
   const { infos, services } = getDirectory(tenant.id);
   const info = infos.find((i) => i.m.id === id);
@@ -634,7 +660,16 @@ export const AirportMemberPage: React.FC = () => {
   return (
     <>
       {back}
-      <Profile info={info} services={services} onRemove={() => setRemoving(true)} />
+      {savedNotice && <Toast text={savedNotice} />}
+      <Profile info={info} services={services} onEdit={() => setEditing(true)} onRemove={() => setRemoving(true)} />
+      <EditMemberSheet
+        member={editing ? info.m : null}
+        onClose={() => setEditing(false)}
+        onSaved={(m) => {
+          setEditing(false);
+          setSavedNotice(`${m.fullName}’s information was updated.`);
+        }}
+      />
       <RemoveMemberSheet
         member={removing ? info.m : null}
         onClose={() => setRemoving(false)}

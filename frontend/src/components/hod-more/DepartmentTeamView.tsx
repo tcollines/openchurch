@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarDays, Check, ChevronLeft, KeyRound, Mail, Plus, Search, UserPlus } from 'lucide-react';
+import { CalendarDays, Check, ChevronLeft, KeyRound, Mail, Pencil, Plus, Search, UserPlus } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useChurchStoreRefresh } from '@/hooks/useChurchStoreRefresh';
 import { AttendanceAndMemberService, DepartmentService, PlatformService } from '@/services/churchService';
 import { DepartmentCode, UserRole } from '@/shared/enums';
-import { formatDate } from '@/shared/formatters';
+import { formatDate, ROLE_LABELS } from '@/shared/formatters';
 import { MobileSheet } from '@/components/ui/FormControls';
+import { EditTeamMemberSheet, TeamEditTarget } from '@/components/EditPeopleSheets';
 import { Avatar, Badge, Card, EmptyState, PageHeader, PickerRow, Segment, Stats } from '@/components/ui/kit';
 
 type ServingRole = 'HOD' | 'Coordinator' | 'Member';
@@ -107,8 +108,9 @@ export const DepartmentTeamView: React.FC<{ departmentCode: DepartmentCode; depa
       });
   };
 
-  /* ── Add-a-member sheet ── */
+  /* ── Add-a-member & Edit-team-member state ── */
   const [addOpen, setAddOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<TeamEditTarget | null>(null);
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [role, setRole] = useState<ServingRole>('Member');
@@ -116,6 +118,12 @@ export const DepartmentTeamView: React.FC<{ departmentCode: DepartmentCode; depa
   const [loginEmail, setLoginEmail] = useState('');
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
+
+  const linkedUserIds = new Set(serving.map((s) => s.userId).filter(Boolean) as string[]);
+  const deptStandaloneLogins = dept
+    ? users.filter((u) => u.departmentId === dept.id && !linkedUserIds.has(u.id))
+    : [];
+  const isChurchAdmin = user?.role === UserRole.ADMIN || user?.role === UserRole.PLATFORM_ADMIN;
 
   const q = query.trim().toLowerCase();
   const results = useMemo(
@@ -375,45 +383,94 @@ export const DepartmentTeamView: React.FC<{ departmentCode: DepartmentCode; depa
               options={sessions.map((s) => ({ value: s.id, label: s.label }))}
             />
           )}
-          {rows.length === 0 ? (
+          {rows.length === 0 && deptStandaloneLogins.length === 0 ? (
             <EmptyState icon={UserPlus} title="No one serving yet" sub="Search the church database to add your first team member." />
           ) : (
-            <section className="bg-white rounded-card px-4">
-              <div className="divide-y divide-church-line">
-                {rows.map(({ sm, m, pct, login, onDuty }) => (
-                  <div key={sm.id} className="flex items-center gap-3 py-3 min-h-[68px]">
-                    <Avatar name={m.fullName} />
-                    <span className="flex-1 min-w-0 flex flex-col gap-1">
-                      <span className="text-[15px] font-semibold truncate">{m.fullName}</span>
-                      <span className="flex items-center gap-2">
-                        {roleBadge(sm.servingRole, !!login)}
-                        <span className="oc-sub whitespace-nowrap truncate">{pct}% attendance</span>
-                      </span>
-                    </span>
-                    {activeServiceId && (
-                      <button
-                        type="button"
-                        aria-pressed={onDuty}
-                        onClick={() => toggleDuty(m.id, onDuty)}
-                        className={
-                          onDuty
-                            ? 'oc-btn !h-10 !px-3 !text-sm bg-church-posSoft text-[#0E5A37]'
-                            : 'oc-btn !h-10 !px-3.5 !text-sm bg-church-canvas text-church-text'
-                        }
-                      >
-                        {onDuty ? (
-                          <>
-                            <Check className="w-4 h-4" /> On duty
-                          </>
-                        ) : (
-                          'Mark duty'
+            <div className="flex flex-col gap-4">
+              {rows.length > 0 && (
+                <section className="bg-white rounded-card px-4">
+                  <div className="divide-y divide-church-line">
+                    {rows.map(({ sm, m, pct, login, onDuty }) => (
+                      <div key={sm.id} className="flex items-center gap-3 py-3 min-h-[68px]">
+                        <button
+                          type="button"
+                          onClick={() => setEditTarget({ kind: 'serving', serving: sm, member: m, login })}
+                          className="flex-1 min-w-0 flex items-center gap-3 text-left oc-press"
+                        >
+                          <Avatar name={m.fullName} />
+                          <span className="flex-1 min-w-0 flex flex-col gap-1">
+                            <span className="text-[15px] font-semibold truncate">{m.fullName}</span>
+                            <span className="flex items-center gap-2">
+                              {roleBadge(sm.servingRole, !!login)}
+                              <span className="oc-sub whitespace-nowrap truncate">{pct}% attendance</span>
+                            </span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditTarget({ kind: 'serving', serving: sm, member: m, login })}
+                          aria-label={`Edit ${m.fullName}`}
+                          title="Edit team member"
+                          className="w-10 h-10 rounded-xl bg-church-canvas hover:bg-church-line text-church-text flex items-center justify-center shrink-0"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        {activeServiceId && (
+                          <button
+                            type="button"
+                            aria-pressed={onDuty}
+                            onClick={() => toggleDuty(m.id, onDuty)}
+                            className={
+                              onDuty
+                                ? 'oc-btn !h-10 !px-3 !text-sm bg-church-posSoft text-[#0E5A37]'
+                                : 'oc-btn !h-10 !px-3.5 !text-sm bg-church-canvas text-church-text'
+                            }
+                          >
+                            {onDuty ? (
+                              <>
+                                <Check className="w-4 h-4" /> On duty
+                              </>
+                            ) : (
+                              'Mark duty'
+                            )}
+                          </button>
                         )}
-                      </button>
-                    )}
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            </section>
+                </section>
+              )}
+
+              {deptStandaloneLogins.length > 0 && (
+                <section className="bg-white rounded-card px-4 py-1">
+                  <div className="pt-3 pb-1 flex items-baseline justify-between">
+                    <span className="oc-h2">Department logins</span>
+                    <span className="oc-sub">Tap to edit</span>
+                  </div>
+                  <div className="divide-y divide-church-line">
+                    {deptStandaloneLogins.map((u) => (
+                      <button
+                        key={u.id}
+                        type="button"
+                        onClick={() => setEditTarget({ kind: 'login', login: u })}
+                        className="w-full flex items-center gap-3 py-3 min-h-[64px] text-left oc-press"
+                      >
+                        <Avatar name={u.fullName} />
+                        <span className="flex-1 min-w-0 flex flex-col gap-0.5">
+                          <span className="text-[15px] font-semibold truncate">{u.fullName}</span>
+                          <span className="oc-sub truncate">
+                            {ROLE_LABELS[u.role] || u.role} · {u.email}
+                          </span>
+                        </span>
+                        <span className="w-9 h-9 rounded-xl bg-church-canvas text-church-text flex items-center justify-center shrink-0">
+                          <Pencil className="w-4 h-4" />
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </div>
           )}
           <button
             type="button"
@@ -445,6 +502,23 @@ export const DepartmentTeamView: React.FC<{ departmentCode: DepartmentCode; depa
       >
         {addPanel}
       </MobileSheet>
+
+      <EditTeamMemberSheet
+        target={editTarget}
+        allowDepartmentChange={isChurchAdmin}
+        allowSystemRoleChange={isChurchAdmin}
+        onClose={() => setEditTarget(null)}
+        onSaved={(msg) => {
+          setEditTarget(null);
+          setToast(msg);
+          setTimeout(() => setToast(''), 4000);
+        }}
+        onRemoved={(msg) => {
+          setEditTarget(null);
+          setToast(msg);
+          setTimeout(() => setToast(''), 4000);
+        }}
+      />
     </>
   );
 };
