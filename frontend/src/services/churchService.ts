@@ -2326,8 +2326,14 @@ export interface SubscriptionState {
   endsAt: Date;
   /** Whole days left, never below 0. */
   daysLeft: number;
-  /** Day of the 7-day trial (1–7), only meaningful while isTrial. */
+  /** Current day of the trial window (1..totalDays), meaningful while isTrial. */
   trialDay: number;
+  /** Total days in the current trial or paid period (includes added Council offer days). */
+  totalDays: number;
+  /** Extra free days added via Network Council trial offers for the current period. */
+  offerDaysAdded: number;
+  /** True when at least one Council trial offer has extended the current period. */
+  hasTrialOffer: boolean;
   fee: number;
 }
 
@@ -2350,7 +2356,48 @@ export const SubscriptionService = {
       : new Date(new Date(tenant.createdAt).getTime() + TRIAL_DAYS * DAY_MS);
     const msLeft = endsAt.getTime() - now.getTime();
     const daysLeft = Math.max(0, Math.ceil(msLeft / DAY_MS));
-    const trialDay = Math.min(TRIAL_DAYS, Math.max(1, TRIAL_DAYS - daysLeft + 1));
+
+    const lastPaidMs = tenant.lastPaidAt ? new Date(tenant.lastPaidAt).getTime() : 0;
+    const offerDaysAdded = (dbCache.subscriptionPayments ?? [])
+      .filter((p) => {
+        if (p.tenantId !== tenant.id || p.status !== 'COMPLETED' || p.paymentMethod !== 'TRIAL_OFFER') {
+          return false;
+        }
+        if (lastPaidMs > 0) {
+          const offerTime = new Date(p.completedAt || p.createdAt).getTime();
+          return offerTime >= lastPaidMs;
+        }
+        return true;
+      })
+      .reduce((sum, p) => {
+        const span = Math.round(
+          (new Date(p.periodEnd).getTime() - new Date(p.periodStart).getTime()) / DAY_MS
+        );
+        return sum + Math.max(1, span);
+      }, 0);
+
+    let totalDays: number;
+    if (isTrial) {
+      const baseStartIso = tenant.setupCompletedAt || tenant.createdAt;
+      const spanDays = Math.max(
+        TRIAL_DAYS,
+        Math.round((endsAt.getTime() - new Date(baseStartIso).getTime()) / DAY_MS)
+      );
+      totalDays =
+        offerDaysAdded > 0
+          ? Math.max(TRIAL_DAYS + offerDaysAdded, daysLeft)
+          : Math.max(TRIAL_DAYS, spanDays, daysLeft);
+    } else {
+      const paidStartIso = tenant.lastPaidAt || tenant.createdAt;
+      const paidSpanDays = Math.max(
+        30,
+        Math.round((endsAt.getTime() - new Date(paidStartIso).getTime()) / DAY_MS)
+      );
+      totalDays = Math.max(30 + offerDaysAdded, paidSpanDays, daysLeft);
+    }
+
+    const hasTrialOffer = offerDaysAdded > 0 || (isTrial && totalDays > TRIAL_DAYS);
+    const trialDay = Math.min(totalDays, Math.max(1, totalDays - daysLeft + 1));
 
     let phase: SubscriptionPhase;
     if (tenant.subscriptionStatus === 'PAST_DUE' || tenant.subscriptionStatus === 'SUSPENDED' || msLeft <= 0) {
@@ -2360,7 +2407,17 @@ export const SubscriptionService = {
     } else {
       phase = isTrial ? 'trial' : 'active';
     }
-    return { phase, isTrial, endsAt, daysLeft, trialDay, fee };
+    return {
+      phase,
+      isTrial,
+      endsAt,
+      daysLeft,
+      trialDay,
+      totalDays,
+      offerDaysAdded,
+      hasTrialOffer,
+      fee,
+    };
   },
 
   getPayments(tenantId: string): SubscriptionPayment[] {

@@ -44,21 +44,21 @@ export const PlanCard: React.FC<{ state: SubscriptionState }> = ({ state }) => {
     line = `Expired ${day} · every department is locked until you pay`;
     pct = 100;
   } else if (state.isTrial) {
-    eyebrow =
-      state.daysLeft > TRIAL_DAYS
-        ? 'Extended free trial · Network Council offer'
-        : `Free trial · day ${state.trialDay} of ${TRIAL_DAYS}`;
+    const extraDays = state.offerDaysAdded > 0 ? state.offerDaysAdded : Math.max(0, state.totalDays - TRIAL_DAYS);
+    eyebrow = state.hasTrialOffer
+      ? `Extended free trial · day ${state.trialDay} of ${state.totalDays}${extraDays > 0 ? ` (+${extraDays}d offer)` : ''}`
+      : `Free trial · day ${state.trialDay} of ${state.totalDays}`;
     title = state.daysLeft <= 1 ? 'Your trial ends today' : `${state.daysLeft} days left in your trial`;
-    line = `Trial ends ${day} · then UGX ${num(state.fee)} every month`;
-    pct =
-      state.daysLeft > TRIAL_DAYS
-        ? Math.max(8, Math.min(92, Math.round((1 - state.daysLeft / Math.max(state.daysLeft + 7, 30)) * 100)))
-        : Math.round((state.trialDay / TRIAL_DAYS) * 100);
+    line = `Trial ends ${day} · ${state.daysLeft} of ${state.totalDays} days left · then UGX ${num(state.fee)}/mo`;
+    pct = Math.min(100, Math.max(4, Math.round((state.trialDay / state.totalDays) * 100)));
   } else {
-    eyebrow = state.phase === 'due' ? 'Payment due soon' : 'Subscription active';
+    const usedDays = Math.min(state.totalDays, Math.max(1, state.totalDays - state.daysLeft + 1));
+    eyebrow =
+      (state.phase === 'due' ? 'Payment due soon' : 'Subscription active') +
+      (state.offerDaysAdded > 0 ? ` · +${state.offerDaysAdded}d offer` : '');
     title = state.phase === 'due' ? `Renews in ${state.daysLeft} day${state.daysLeft === 1 ? '' : 's'}` : `Paid until ${day}`;
-    line = `Next payment ${day} · UGX ${num(state.fee)}`;
-    pct = Math.min(100, Math.max(4, Math.round((1 - state.daysLeft / 30) * 100)));
+    line = `${state.daysLeft} of ${state.totalDays} days left · next payment ${day} · UGX ${num(state.fee)}`;
+    pct = Math.min(100, Math.max(4, Math.round((usedDays / state.totalDays) * 100)));
   }
   const bar = expired ? AMBER : '#A3E635';
   return (
@@ -71,8 +71,8 @@ export const PlanCard: React.FC<{ state: SubscriptionState }> = ({ state }) => {
       </span>
       <span className="font-display text-[26px] leading-[1.15] font-bold text-white">{title}</span>
       <div className="flex flex-col gap-1.5">
-        <div className="h-2 rounded bg-white/[0.12]">
-          <div className="h-2 rounded" style={{ width: `${pct}%`, background: bar }} />
+        <div className="h-2 rounded bg-white/[0.12] overflow-hidden">
+          <div className="h-2 rounded transition-[width] duration-300" style={{ width: `${pct}%`, background: bar }} />
         </div>
         <span className="text-[13px] text-[#A9B8AC]">{line}</span>
       </div>

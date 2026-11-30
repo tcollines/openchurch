@@ -1947,7 +1947,12 @@ app.post('/api/setup/start-trial', requireTenantAuth, async (req: TenantRequest,
       res.status(404).json({ error: 'Church not found' });
       return;
     }
-    // The 7-day trial starts when the pastor finishes setup (only once).
+    // The 7-day trial starts when the pastor finishes setup (only once), while preserving any longer Council trial offer.
+    const defaultTrialEnd = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const preservedTrialEnd =
+      tenant.trialEndsAt && tenant.trialEndsAt > defaultTrialEnd
+        ? tenant.trialEndsAt
+        : defaultTrialEnd;
     const updated = tenant.setupCompletedAt
       ? tenant
       : await prisma.tenant.update({
@@ -1955,7 +1960,7 @@ app.post('/api/setup/start-trial', requireTenantAuth, async (req: TenantRequest,
           data: {
             setupCompletedAt: new Date(),
             subscriptionStatus: 'TRIALING',
-            trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+            trialEndsAt: preservedTrialEnd,
           },
         });
     res.json({ tenant: serializeTenant(updated) });

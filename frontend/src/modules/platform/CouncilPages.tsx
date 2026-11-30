@@ -63,8 +63,11 @@ export const churchInfo = (t: Tenant) => {
     badge = [`Due in ${st.daysLeft} day${st.daysLeft === 1 ? '' : 's'}`, 'warn'];
     line = st.isTrial ? `Trial ends ${wday(st.endsAt)}` : `Renews ${wday(st.endsAt)}`;
   } else if (status === 'trial') {
+    const extraDays = st.offerDaysAdded > 0 ? st.offerDaysAdded : Math.max(0, st.totalDays - 7);
     badge = [`Trial · ${st.daysLeft} day${st.daysLeft === 1 ? '' : 's'}`, 'lime'];
-    line = `Trial ends ${day(st.endsAt)}`;
+    line = st.hasTrialOffer && extraDays > 0
+      ? `Trial ends ${day(st.endsAt)} · +${extraDays}d offer`
+      : `Trial ends ${day(st.endsAt)}`;
   } else {
     const last = SubscriptionService.getPayments(t.id).find(
       (p) => p.status === 'COMPLETED' && Number(p.amount) > 0 && p.paymentMethod !== 'TRIAL_OFFER'
@@ -625,31 +628,44 @@ export const CouncilChurchPage: React.FC = () => {
       </section>
     );
   } else {
-    const total = i.st.isTrial ? Math.max(7, i.st.daysLeft) : 30;
-    const left = Math.min(100, Math.max(4, Math.round((i.st.daysLeft / total) * 100)));
+    const total = i.st.totalDays;
+    const usedDays = i.st.isTrial
+      ? i.st.trialDay
+      : Math.min(total, Math.max(1, total - i.st.daysLeft + 1));
+    const progressPct = Math.min(100, Math.max(4, Math.round((usedDays / total) * 100)));
+    const extraDays = i.st.offerDaysAdded > 0 ? i.st.offerDaysAdded : Math.max(0, total - (i.st.isTrial ? 7 : 30));
     status = (
       <section className="bg-church-forest text-[#EEF5E9] rounded-[24px] p-5 flex flex-col gap-3.5">
         <Eyebrow
           text={
             i.st.isTrial
-              ? i.st.daysLeft > 7
-                ? 'Extended free trial · Council offer'
-                : `Free trial · day ${i.st.trialDay} of 7`
+              ? i.st.hasTrialOffer
+                ? `Extended free trial · day ${usedDays} of ${total}`
+                : `Free trial · day ${usedDays} of ${total}`
               : i.status === 'due'
                 ? 'Payment due soon'
                 : 'Subscription active'
           }
+          aside={extraDays > 0 ? `+${extraDays}d offer` : undefined}
         />
         <span className="font-display text-[26px] leading-[1.15] font-bold text-white">
           {i.st.isTrial ? `Trial ends ${day(i.st.endsAt)}` : `Paid until ${new Date(i.st.endsAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`}
         </span>
         <div className="flex flex-col gap-1.5">
-          <div className="h-2 rounded bg-white/[0.12]">
-            <div className="h-2 rounded bg-church-lime" style={{ width: `${left}%` }} />
+          <div className="h-2 rounded bg-white/[0.12] overflow-hidden">
+            <div
+              className="h-2 rounded bg-church-lime transition-[width] duration-300"
+              style={{ width: `${progressPct}%` }}
+            />
           </div>
-          <span className="text-[13px] text-church-mist">
-            {i.st.daysLeft} day{i.st.daysLeft === 1 ? '' : 's'} left · {i.st.isTrial ? 'then' : 'next payment'} UGX {num(fee)}
-          </span>
+          <div className="flex items-center justify-between gap-2 text-[13px] text-church-mist">
+            <span>
+              {i.st.daysLeft} of {total} day{total === 1 ? '' : 's'} left · {i.st.isTrial ? 'then' : 'next payment'} UGX {num(fee)}
+            </span>
+            <span className="text-xs font-semibold text-[#C9F08A] shrink-0 tabular-nums">
+              Day {usedDays}/{total}
+            </span>
+          </div>
         </div>
         <div className="grid grid-cols-2 gap-2">
           <MiniStat label="Paid so far" value={`UGX ${num(i.paidTotal)}`} color="#A3E635" />
