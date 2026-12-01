@@ -97,6 +97,8 @@ export interface Member {
   joinedAt: string;
   isActive: boolean;
   createdAt: string;
+  /** When a first timer was made a member after their 4-Sunday follow-up. */
+  becameMemberAt?: string | null;
   /** Kept on this device when someone is taken off the member list. */
   removedReason?: string;
   removedAt?: string;
@@ -256,6 +258,10 @@ export interface FinanceTransaction {
   referenceCode: string;
   description: string;
   isVerified: boolean;
+  /** Bacenta/Campus money waits for Finance to confirm they received it before it counts. */
+  receiptStatus?: 'PENDING' | 'RECEIVED' | 'REJECTED';
+  confirmedBy?: string | null;
+  confirmedAt?: string | null;
   transactionDate: string;
   recordedBy: string | null;
   createdAt: string;
@@ -409,8 +415,43 @@ export interface DiscipleshipClass {
   startTime: string; // HH:MM (24h)
   trainerMemberId: string | null;
   trainerName: string;
+  /** The class (course) and lesson this session teaches. */
+  courseId?: string | null;
+  lessonId?: string | null;
   createdBy: string | null;
   createdAt: string;
+}
+
+/** A discipleship class such as Foundations — a set of lessons taken in order. */
+export interface DiscipleshipCourse {
+  id: string;
+  tenantId: string;
+  departmentId: string;
+  name: string;
+  audience: string;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export interface DiscipleshipLesson {
+  id: string;
+  tenantId: string;
+  courseId: string;
+  position: number;
+  title: string;
+  createdAt: string;
+}
+
+/** Tele Pastoring's weekly note while following up a first timer for 4 Sundays. */
+export interface FirstTimerFollowup {
+  id: string;
+  tenantId: string;
+  memberId: string;
+  weekNumber: number;
+  note: string;
+  contactMode: string;
+  completedBy: string | null;
+  completedAt: string;
 }
 
 /** A church member enrolled in discipleship. Progress (enrolled → in progress → completed) is worked out from attendance. */

@@ -99,7 +99,7 @@ export const getNavItemsForRole = (role: UserRole): NavItem[] => {
       return [
         { to: '/tele-pastoring/absentees', label: 'Absentees', shortLabel: 'Absentees', icon: PhoneCall },
         { to: '/tele-pastoring/reachout', label: 'Reachout', shortLabel: 'Reachout', icon: HeartHandshake },
-        { to: '/tele-pastoring/souls', label: 'Souls follow-up', shortLabel: 'Souls', icon: Sparkles },
+        { to: '/tele-pastoring/souls', label: 'Follow-up', shortLabel: 'Follow-up', icon: Sparkles },
         { to: '/tele-pastoring/members', label: 'Members', shortLabel: 'Members', icon: Users },
         { to: '/tele-pastoring/more', label: 'More', shortLabel: 'More', icon: MoreHorizontal },
       ];
@@ -107,7 +107,7 @@ export const getNavItemsForRole = (role: UserRole): NavItem[] => {
       return [
         { to: '/tele-pastoring/absentees', label: 'Absentees', shortLabel: 'Absentees', icon: PhoneCall },
         { to: '/tele-pastoring/reachout', label: 'Reachout', shortLabel: 'Reachout', icon: HeartHandshake },
-        { to: '/tele-pastoring/souls', label: 'Souls follow-up', shortLabel: 'Souls', icon: Sparkles },
+        { to: '/tele-pastoring/souls', label: 'Follow-up', shortLabel: 'Follow-up', icon: Sparkles },
         { to: '/tele-pastoring/members', label: 'Members', shortLabel: 'Members', icon: Users },
       ];
     case UserRole.CHILDREN_HOD:
@@ -256,7 +256,10 @@ export const ResponsiveShell: React.FC<{ children: React.ReactNode }> = ({ child
   const subPage = !adminDept && SUB_PAGE.test(pathname);
   const backToInspect = () => adminDept && navigate(`/admin/inspect/${adminDept.key === 'dept' ? customDeptId : adminDept.key}`);
   // Admin pages opened from More (Subscription, tools) keep the More tab highlighted.
-  const moreAlias = (to: string) => to === '/admin/more' && /^\/admin\/(subscription|tools)/.test(pathname);
+  const moreAlias = (to: string) =>
+    (to === '/admin/more' && /^\/admin\/(subscription|tools)/.test(pathname)) ||
+    (to.endsWith('/tele-pastoring/souls') && pathname.endsWith('/tele-pastoring/first-timers')) ||
+    (to.endsWith('/discipleship/classes') && /\/discipleship\/courses/.test(pathname));
   // Step-by-step flows take the whole phone screen: no greeting header, no tab bar (desktop keeps the sidebar).
   const focusFlow = /^\/platform\/tenants\/new/.test(pathname);
   const showTabBar = navItems.length > 1 && !focusFlow && !subPage;

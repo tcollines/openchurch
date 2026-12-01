@@ -299,6 +299,19 @@ export const buildNotifications = (user: User | null, tenant: Tenant | null): No
     }
   }
 
+  // Bacenta / Campus money waiting for Finance to confirm receipt, and the answer for the leader.
+  for (const tx of db.financeTransactions.filter((x) => x.tenantId === t && x.fellowshipUnitId && x.type === FinanceType.INCOME)) {
+    const unit = db.fellowshipUnits.find((u) => u.id === tx.fellowshipUnitId);
+    const what = `${unit?.name ?? 'A bacenta'} · ${String(tx.category).toLowerCase()} ${cur} ${short(tx.amount)}`;
+    if (tx.receiptStatus === 'PENDING' && isFinance) {
+      out.push({ id: `bacmoney-${tx.id}`, kind: 'money', icon: Receipt, tone: 'amber', title: 'Bacenta money to confirm', sub: what, at: tx.createdAt, to: '/finance/approvals?tab=bacentas' });
+    }
+    if (tx.receiptStatus && tx.receiptStatus !== 'PENDING' && tx.confirmedAt && tx.recordedBy === user.id && recent(tx.confirmedAt)) {
+      const ok = tx.receiptStatus === 'RECEIVED';
+      out.push({ id: `bacmoney-${tx.receiptStatus}-${tx.id}`, kind: 'money', icon: Receipt, tone: ok ? 'green' : 'red', title: ok ? 'Finance confirmed your money' : 'Finance says it didn’t receive your money', sub: what, at: tx.confirmedAt, to: '/' });
+    }
+  }
+
   // Money: payouts and collections
   for (const tx of db.financeTransactions.filter((x) => x.tenantId === t && recent(x.createdAt))) {
     if (tx.type === FinanceType.EXPENSE && tx.requisitionId) {

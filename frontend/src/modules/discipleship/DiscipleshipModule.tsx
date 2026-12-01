@@ -49,6 +49,7 @@ import { DateInput, MobileSheet, SelectInput, TextInput } from '@/components/ui/
 import { Highlight, SearchTakeover } from '@/components/ui/SearchTakeover';
 import { HodMoreTab } from '@/components/hod-more/HodMoreTab';
 import { DepartmentTeamView } from '@/components/hod-more/DepartmentTeamView';
+import { CourseView, CoursesView, SessionsSwitch } from './Courses';
 
 /* ── helpers ─────────────────────────────────────────────────────────────── */
 
@@ -157,8 +158,28 @@ const EnrollSheet: React.FC<{ open: boolean; onClose: () => void; classId?: stri
 
 /* ── 1. Classes (Check-In tab) ──────────────────────────────────────────── */
 
-const NewClassSheet: React.FC<{ open: boolean; onClose: () => void; onCreated: (c: DiscipleshipClass) => void }> = ({ open, onClose, onCreated }) => {
+const NewClassSheet: React.FC<{ open: boolean; onClose: () => void; onCreated: (c: DiscipleshipClass) => void; courseId?: string | null; lessonId?: string | null }> = ({
+  open,
+  onClose,
+  onCreated,
+  courseId: initialCourse,
+  lessonId: initialLesson,
+}) => {
   const { user, tenantId, dept } = useDiscipleship();
+  const courses = DiscipleshipService.getCourses(tenantId);
+  const sessions = DiscipleshipService.getClasses(tenantId);
+  const [courseId, setCourseId] = useState<string>(initialCourse ?? courses[0]?.id ?? '');
+  const [lessonId, setLessonId] = useState<string>(initialLesson ?? '');
+  React.useEffect(() => {
+    if (open) {
+      setCourseId(initialCourse ?? courses[0]?.id ?? '');
+      setLessonId(initialLesson ?? '');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialCourse, initialLesson]);
+  const lessons = courseId ? DiscipleshipService.getLessons(courseId) : [];
+  const nextLesson = lessons.find((l) => !sessions.some((s) => s.lessonId === l.id)) ?? lessons[0];
+  const pickedLesson = lessons.find((l) => l.id === lessonId) ?? nextLesson;
   const team = dept ? DepartmentService.getServingMembers(tenantId).filter((s) => s.departmentId === dept.id) : [];
   const members = AttendanceAndMemberService.getMembers(tenantId);
   const trainers = team.map((t) => members.find((m) => m.id === t.memberId)).filter(Boolean) as Member[];
@@ -183,6 +204,8 @@ const NewClassSheet: React.FC<{ open: boolean; onClose: () => void; onCreated: (
         trainerMemberId: t?.id ?? null,
         trainerName: t?.fullName ?? otherTrainer,
         createdBy: user.id,
+        courseId: courseId || null,
+        lessonId: courseId ? pickedLesson?.id ?? null : null,
       });
       setName('');
       setOtherTrainer('');
@@ -193,9 +216,56 @@ const NewClassSheet: React.FC<{ open: boolean; onClose: () => void; onCreated: (
     }
   };
   return (
-    <MobileSheet open={open} onClose={onClose} title="New class" subtitle="Members check in to it like a service, but it stays in Discipleship.">
+    <MobileSheet open={open} onClose={onClose} title="New session" subtitle="Members check in to it like a service, but it stays in Discipleship.">
       <form onSubmit={submit} className="flex flex-col gap-4">
-        <TextInput label="Class name" value={name} onChange={setName} placeholder="e.g. Foundations · Lesson 5: The Holy Spirit" required />
+        {courses.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <span className="oc-label">Which class?</span>
+            <div className="flex flex-wrap gap-2">
+              {courses.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  aria-pressed={courseId === c.id}
+                  onClick={() => {
+                    setCourseId(c.id);
+                    setLessonId('');
+                  }}
+                  className={`h-9 px-3.5 rounded-full text-sm font-semibold ${courseId === c.id ? 'bg-church-forest text-white' : 'bg-[#F2F3EF] text-church-text'}`}
+                >
+                  {c.name}
+                </button>
+              ))}
+              <button
+                type="button"
+                aria-pressed={!courseId}
+                onClick={() => setCourseId('')}
+                className={`h-9 px-3.5 rounded-full text-sm font-semibold ${!courseId ? 'bg-church-forest text-white' : 'bg-[#F2F3EF] text-church-text'}`}
+              >
+                Other
+              </button>
+            </div>
+          </div>
+        )}
+        {courseId ? (
+          lessons.length > 0 ? (
+            <SelectInput
+              label="Lesson"
+              value={pickedLesson?.id ?? ''}
+              onChange={setLessonId}
+              options={lessons.map((l) => ({
+                value: l.id,
+                label: `Lesson ${l.position} · ${l.title}${l.id === nextLesson?.id ? ' (next up)' : sessions.some((s) => s.lessonId === l.id) ? ' · run before' : ''}`,
+              }))}
+              required
+            />
+          ) : (
+            <p className="oc-sub">This class has no lessons yet — add them under Classes.</p>
+          )
+        ) : (
+          <TextInput label="Session name" value={name} onChange={setName} placeholder="e.g. Prayer night" required />
+        )}
+        {courses.length === 0 && <p className="oc-sub -mt-2">Tip: create classes and their lessons under Check-In › Classes, then pick the lesson here.</p>}
         <div className="grid grid-cols-2 gap-3">
           <DateInput label="Date" value={date} onChange={setDate} required />
           <label className="flex flex-col gap-1.5 min-w-0">
@@ -215,7 +285,7 @@ const NewClassSheet: React.FC<{ open: boolean; onClose: () => void; onCreated: (
         {pick === 'other' && <TextInput label="Trainer’s name" value={otherTrainer} onChange={setOtherTrainer} placeholder="e.g. Pastor Daniel Ssekandi" required />}
         <div className="flex items-start gap-3 px-3.5 py-3 rounded-2xl bg-[#F6F7F3] text-sm leading-[1.45] text-[#3E4741]">
           <Lock className="w-5 h-5 text-church-emerald shrink-0 mt-0.5" />
-          Only Discipleship sees this class. It won’t appear in service check-in or in other departments.
+          Only Discipleship sees this session. It won’t appear in service check-in or in other departments.
         </div>
         {error && (
           <p role="alert" className="m-0 px-3.5 py-2.5 rounded-xl bg-church-negSoft text-sm text-[#8F1D14]">
@@ -223,7 +293,7 @@ const NewClassSheet: React.FC<{ open: boolean; onClose: () => void; onCreated: (
           </p>
         )}
         <button type="submit" className="oc-btn-primary w-full">
-          <Plus className="w-5 h-5" /> Create class
+          <Plus className="w-5 h-5" /> Create session
         </button>
       </form>
     </MobileSheet>
@@ -247,7 +317,7 @@ const ClassesView: React.FC = () => {
   const open = (c: DiscipleshipClass) => navigate(`/discipleship/classes/${c.id}`);
 
   const side = featured ? (
-    <DarkCard live={featured.classDate === today} eyebrow={featured.classDate === today ? when(featured) : `${featured.classDate > today ? 'Next class' : 'Last class'} · ${when(featured)}`} title={featured.name}>
+    <DarkCard live={featured.classDate === today} eyebrow={featured.classDate === today ? when(featured) : `${featured.classDate > today ? 'Next session' : 'Last session'} · ${when(featured)}`} title={featured.name}>
       <span className="flex items-center gap-2 text-[13px] text-[#A9B8AC]">
         <Avatar name={featured.trainerName} size={24} /> Trainer · {featured.trainerName}
       </span>
@@ -265,12 +335,12 @@ const ClassesView: React.FC = () => {
   ) : (
     <EmptyState
       icon={CalendarPlus}
-      title="No classes yet"
-      sub={isHod ? 'Create the first class to start checking members in.' : 'The Head of Discipleship hasn’t created a class yet.'}
+      title="No sessions yet"
+      sub={isHod ? 'Schedule the first session to start checking members in.' : 'The Head of Discipleship hasn’t scheduled a session yet.'}
       action={
         isHod ? (
           <button type="button" onClick={() => setNewOpen(true)} className="oc-btn-primary">
-            New class
+            New session
           </button>
         ) : undefined
       }
@@ -305,16 +375,17 @@ const ClassesView: React.FC = () => {
   return (
     <>
       <PageHeader
-        title="Classes"
-        subtitle={isHod ? 'Discipleship classes only. They don’t show up in service check-in.' : 'Pick a class to check people in.'}
+        title="Sessions"
+        subtitle={isHod ? 'Each session is one lesson of a class. They don’t show up in service check-in.' : 'Pick a session to check people in.'}
         actions={
           isHod ? (
             <button type="button" onClick={() => setNewOpen(true)} className="oc-btn-dark">
-              <Plus className="w-[18px] h-[18px] text-church-lime" /> New class
+              <Plus className="w-[18px] h-[18px] text-church-lime" /> New session
             </button>
           ) : undefined
         }
       />
+      {isHod && <SessionsSwitch active="sessions" />}
       <Columns
         sideFirst
         side={side}
@@ -322,7 +393,7 @@ const ClassesView: React.FC = () => {
           <>
             {upcoming.length > 0 && <ListCard title="Coming up">{upcoming.map((c) => classRow(c, false))}</ListCard>}
             {past.length > 0 && (
-              <ListCard title="Past classes" aside={<span className="oc-sub">Present</span>}>
+              <ListCard title="Past sessions" aside={<span className="oc-sub">Present</span>}>
                 {past.map((c) => classRow(c, true))}
               </ListCard>
             )}
@@ -332,7 +403,7 @@ const ClassesView: React.FC = () => {
                 onClick={() => setNewOpen(true)}
                 className="oc-press h-14 rounded-[18px] border-[1.5px] border-dashed border-church-border text-[15px] font-semibold text-church-text flex items-center justify-center gap-2"
               >
-                <Plus className="w-[18px] h-[18px]" /> Create a class
+                <Plus className="w-[18px] h-[18px]" /> Schedule a session
               </button>
             )}
           </>
@@ -847,6 +918,27 @@ const TeamView: React.FC = () => {
   );
 };
 
+/* ── Class (course) page with “Schedule a session” ──────────────────────── */
+const CourseRoute: React.FC = () => {
+  const navigate = useNavigate();
+  const [sched, setSched] = useState<{ courseId: string; lessonId: string | null } | null>(null);
+  return (
+    <>
+      <CourseView onSchedule={(courseId, lessonId) => setSched({ courseId, lessonId })} />
+      <NewClassSheet
+        open={Boolean(sched)}
+        courseId={sched?.courseId}
+        lessonId={sched?.lessonId}
+        onClose={() => setSched(null)}
+        onCreated={(c) => {
+          setSched(null);
+          navigate(`/discipleship/classes/${c.id}`);
+        }}
+      />
+    </>
+  );
+};
+
 /* ── Module ─────────────────────────────────────────────────────────────── */
 
 export const DiscipleshipModule: React.FC = () => {
@@ -857,6 +949,8 @@ export const DiscipleshipModule: React.FC = () => {
     <Routes>
       <Route path="classes" element={<ClassesView />} />
       <Route path="classes/:id" element={<ClassCheckInView />} />
+      <Route path="courses" element={hodOnly(<CoursesView />)} />
+      <Route path="courses/:id" element={hodOnly(<CourseRoute />)} />
       <Route path="progress" element={hodOnly(<ProgressView />)} />
       <Route path="members" element={hodOnly(<MembersView />)} />
       <Route path="team" element={hodOnly(<TeamView />)} />

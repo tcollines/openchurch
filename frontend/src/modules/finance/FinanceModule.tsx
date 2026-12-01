@@ -1,14 +1,19 @@
 import { FinanceApprovalsView } from './FinanceApprovals';
+import { FinanceReportView, ReportOptions, reportPath } from './FinanceReport';
+import { RecordPartnershipSheet } from './RecordPartnership';
 import React, { useState } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import {
   CalendarDays,
   CalendarPlus,
+  ChevronRight,
   Coins,
+  FileText,
   HeartHandshake,
   Plus,
   Receipt,
   Wallet,
+  UserPlus,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useChurchStoreRefresh } from '@/hooks/useChurchStoreRefresh';
@@ -357,16 +362,10 @@ const ServiceCollectionsView: React.FC = () => {
         </label>
       )}
 
-      {category === FinanceCategory.TITHE && (
-        <SelectInput
-          label="Who gave it? (optional)"
-          value={memberId}
-          onChange={setMemberId}
-          options={[
-            { value: '', label: 'General tithe basket' },
-            ...members.map((m) => ({ value: m.id, label: m.fullName })),
-          ]}
-        />
+      {category !== FinanceCategory.PARTNERSHIP && (
+        <span className="oc-sub -mb-1">
+          Enter the {category === FinanceCategory.TITHE ? 'total tithe' : 'total offertory'} for this service as one entry. It isn’t church money to spend.
+        </span>
       )}
 
       <HeroAmountInput
@@ -402,7 +401,7 @@ const ServiceCollectionsView: React.FC = () => {
     <>
       <PageHeader
         title="Service collections"
-        subtitle="Record offertory, tithe and partnership tied to each church service."
+        subtitle="Tithe and offertory are one total per service. Partnership is recorded per partner — any day, from Partners."
         actions={
           <button
             type="button"
@@ -458,15 +457,18 @@ const ServiceCollectionsView: React.FC = () => {
               title={<span className="tabular-nums">{num(grand)}</span>}
             >
               <div className="flex flex-col gap-2 lg:gap-0 [&>div]:max-lg:rounded-[14px] [&>div]:max-lg:bg-white/[0.07] [&>div]:max-lg:px-3 [&>div]:max-lg:border-0">
-                <DarkRow icon={Coins} title="Offertory" sub={pct(offertoryTotal)} value={num(offertoryTotal)} />
-                <DarkRow icon={Wallet} title="Tithe" sub={pct(titheTotal)} value={num(titheTotal)} />
+                <DarkRow icon={Coins} title="Offertory" sub="One total · not church money" value={num(offertoryTotal)} />
+                <DarkRow icon={Wallet} title="Tithe" sub="One total · not church money" value={num(titheTotal)} />
                 <DarkRow
                   icon={HeartHandshake}
                   title="Partnership"
-                  sub={`${partnersOnService} partner${partnersOnService === 1 ? '' : 's'}`}
+                  sub={`${partnersOnService} partner${partnersOnService === 1 ? '' : 's'} · church money`}
                   value={num(partnershipTotal)}
                 />
               </div>
+              <span className="text-[13px] leading-snug text-church-mist">
+                Tithe and offertory are recorded as one total each. Only partnership (and confirmed bacenta money) is church money to spend.
+              </span>
               <button
                 type="button"
                 onClick={() => {
@@ -610,7 +612,10 @@ const PartnerRegisterView: React.FC = () => {
   const members = AttendanceAndMemberService.getMembers(activeTenantId);
   const allTxs = FinanceService.getTransactions(activeTenantId);
 
+  const navigate = useNavigate();
   const [addOpen, setAddOpen] = useState(false);
+  const [recordOpen, setRecordOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [selectedPartnerId, setSelectedPartnerId] = useState<string | null>(null);
   const [pSearch, setPSearch] = useState('');
 
@@ -659,33 +664,62 @@ const PartnerRegisterView: React.FC = () => {
     : [];
 
   const pledgedMonthly = partners.reduce((t, p) => t + (p.frequency === 'Monthly' ? p.monthlyPledge : 0), 0);
-  const givenAll = allTxs.filter((tx) => tx.partnerId).reduce((t, tx) => t + tx.amount, 0);
+  const pledgedPartners = partners.filter((p) => p.frequency !== 'One-Time');
+  const oneTimeGifts = allTxs
+    .filter((tx) => tx.category === FinanceCategory.PARTNERSHIP && (tx.description.startsWith('One-time offering') || partners.find((p) => p.id === tx.partnerId)?.frequency === 'One-Time'))
+    .slice(0, 30);
   return (
     <>
       <PageHeader
         title="Partners"
-        subtitle="Pledges and what each partner has given."
+        subtitle="Pledges, one-time offerings and what each partner has given."
         actions={
-          <button type="button" onClick={() => setAddOpen(true)} className="oc-btn-dark">
-            <Plus className="w-[18px] h-[18px] text-church-lime" /> Add partner
-          </button>
+          <div className="flex gap-2.5">
+            <button type="button" onClick={() => setReportOpen(true)} className="hidden lg:inline-flex oc-btn-ghost">
+              <FileText className="w-[18px] h-[18px]" /> Generate report
+            </button>
+            <button type="button" onClick={() => setAddOpen(true)} className="oc-btn-ghost" aria-label="Add partner">
+              <UserPlus className="w-[18px] h-[18px]" /> <span className="hidden sm:inline">Add partner</span>
+            </button>
+            <button type="button" onClick={() => setRecordOpen(true)} className="hidden lg:inline-flex oc-btn-dark">
+              <Plus className="w-[18px] h-[18px] text-church-lime" /> Record partnership
+            </button>
+          </div>
         }
       />
       <Card>
         <Stats
           items={[
-            { label: 'Partners', value: partners.length },
+            { label: 'Partners', value: pledgedPartners.length },
+            { label: 'One-time givers', value: partners.length - pledgedPartners.length },
             { label: 'Pledged / mo', value: compact(pledgedMonthly) },
-            { label: 'Given', value: compact(givenAll), color: '#116B43' },
           ]}
         />
       </Card>
+      <div className="lg:hidden flex flex-col gap-1.5">
+        <button type="button" onClick={() => setRecordOpen(true)} className="oc-btn-primary w-full !h-14 !text-base">
+          <Plus className="w-5 h-5" /> Record partnership
+        </button>
+        <span className="oc-sub text-center">Any day — no service needed. Pledge payments or one-time offerings.</span>
+      </div>
+      <button
+        type="button"
+        onClick={() => setReportOpen(true)}
+        className="lg:hidden oc-press flex items-center gap-3 px-4 py-3.5 rounded-[18px] bg-white text-left"
+      >
+        <Tile icon={FileText} tone="lime" />
+        <span className="flex-1 min-w-0 flex flex-col">
+          <span className="text-[15px] font-semibold">Income &amp; expense report</span>
+          <span className="oc-sub">Weekly or monthly · for accountability</span>
+        </span>
+        <ChevronRight className="w-[18px] h-[18px] text-church-muted" />
+      </button>
       <SearchField value={pSearch} onChange={setPSearch} placeholder="Search partners" />
-      {partners.length === 0 ? (
+      {pledgedPartners.length === 0 ? (
         <EmptyState icon={HeartHandshake} title="No partners yet" sub="Add a partner to record partnership giving." />
       ) : (
-        <ListCard>
-          {partners.filter((p) => !pSearch.trim() || p.fullName.toLowerCase().includes(pSearch.toLowerCase()) || p.phoneNumber.includes(pSearch)).map((p) => {
+        <ListCard title="Pledged partners" aside="This month">
+          {pledgedPartners.filter((p) => !pSearch.trim() || p.fullName.toLowerCase().includes(pSearch.toLowerCase()) || p.phoneNumber.includes(pSearch)).map((p) => {
             const givenTotal = allTxs.filter((tx) => tx.partnerId === p.id).reduce((t, tx) => t + tx.amount, 0);
             const pctGiven = p.monthlyPledge ? (givenTotal / p.monthlyPledge) * 100 : 0;
             return (
@@ -705,6 +739,35 @@ const PartnerRegisterView: React.FC = () => {
           })}
         </ListCard>
       )}
+
+      {oneTimeGifts.length > 0 && (
+        <ListCard title="One-time givers" aside="No pledge">
+          {oneTimeGifts.map((tx) => {
+            const p = partners.find((x) => x.id === tx.partnerId);
+            return (
+              <Row
+                key={tx.id}
+                onClick={p ? () => setSelectedPartnerId(p.id) : undefined}
+                lead={<Avatar name={p?.fullName ?? 'Well-wisher'} />}
+                title={p?.fullName ?? tx.description}
+                sub={`One-time offering · ${formatDate(tx.transactionDate)} · ${tx.paymentMethod}`}
+                trail={<span className="oc-num text-[15px] whitespace-nowrap">{num(tx.amount)}</span>}
+              />
+            );
+          })}
+        </ListCard>
+      )}
+
+      <RecordPartnershipSheet open={recordOpen} onClose={() => setRecordOpen(false)} />
+
+      <MobileSheet open={reportOpen} onClose={() => setReportOpen(false)} title="Income & expense report" subtitle="For accountability · weekly or monthly">
+        <ReportOptions
+          onGenerate={(k, at, inc) => {
+            setReportOpen(false);
+            navigate(reportPath(k, at, inc));
+          }}
+        />
+      </MobileSheet>
 
       {/* Add Partner Sheet */}
       <MobileSheet
@@ -831,9 +894,13 @@ const OutflowsAndRemittancesView: React.FC = () => {
   const [expMethod, setExpMethod] = useState<'Cash' | 'Mobile Money' | 'Bank Transfer'>('Cash');
   const [expDate, setExpDate] = useState(() => new Date().toISOString().slice(0, 10));
 
+  const [expError, setExpError] = useState('');
+  const [payError, setPayError] = useState('');
   const handleRecordExpense = (e: React.FormEvent) => {
     e.preventDefault();
     if (!expDesc.trim() || expAmount <= 0 || !user) return;
+    setExpError('');
+    try {
     FinanceService.recordExpense({
       tenantId: activeTenantId,
       serviceId: expServiceId || null,
@@ -843,18 +910,23 @@ const OutflowsAndRemittancesView: React.FC = () => {
       transactionDate: expDate,
       recordedBy: user.id,
     });
+    } catch (err) {
+      setExpError(err instanceof Error ? err.message : 'Could not save the expense.');
+      return;
+    }
     setExpDesc('');
     setExpAmount(0);
     setExpenseOpen(false);
   };
 
-  const spent = expenses.reduce((t, x) => t + x.amount, 0);
-  const income = allTxs.filter((t) => t.type === FinanceType.INCOME).reduce((t, x) => t + x.amount, 0);
+  const pos = FinanceService.partnershipPosition(activeTenantId);
+  const spent = pos.spent;
+  const awaiting = approvedReqs.reduce((t, r) => t + requisitionAsk(r) - r.amountPaid, 0);
   return (
     <>
       <PageHeader
         title="Expenses & payouts"
-        subtitle="Pay approved requisitions and record church spending."
+        subtitle="Expenses are paid from church money: partnership and bacenta money. Tithe and offertory are never spent."
         actions={
           <button type="button" onClick={() => setExpenseOpen(true)} className="oc-btn-dark">
             <Plus className="w-[18px] h-[18px] text-church-lime" /> Record expense
@@ -864,18 +936,33 @@ const OutflowsAndRemittancesView: React.FC = () => {
       <Columns
         main={
           <>
-            {approvedReqs.map((req) => (
+            {payError && <Card className="!py-3 text-sm font-semibold text-church-neg">{payError}</Card>}
+            {approvedReqs.map((req) => {
+              const due = requisitionAsk(req) - req.amountPaid;
+              const short = due > pos.available;
+              return (
               <DarkCard key={req.id} eyebrow="Ready to pay out" title={req.title}>
                 <div className="flex items-end justify-between gap-3">
                   <span className="text-[13px] text-church-mist leading-snug">
                     {req.requisitionNumber} · approved by Administration
                   </span>
-                  <span className="oc-num text-[22px] text-church-lime whitespace-nowrap">{num(requisitionAsk(req) - req.amountPaid)}</span>
+                  <span className="oc-num text-[22px] text-church-lime whitespace-nowrap">{num(due)}</span>
+                </div>
+                <div className="rounded-[14px] bg-white/[0.07] px-3 [&>div]:border-t-0">
+                  <DarkRow
+                    icon={HeartHandshake}
+                    title="Money to spend now"
+                    sub={short ? `${num(due - pos.available)} short — can’t pay yet` : `Left after this payout · ${num(pos.available - due)}`}
+                    value={num(pos.available)}
+                  />
                 </div>
                 <button
                   type="button"
-                  onClick={() =>
-                    user &&
+                  disabled={short}
+                  onClick={() => {
+                    if (!user) return;
+                    setPayError('');
+                    try {
                     FinanceService.recordExpense({
                       tenantId: activeTenantId,
                       serviceId: req.serviceId,
@@ -886,19 +973,24 @@ const OutflowsAndRemittancesView: React.FC = () => {
                       description: `Payout ${req.requisitionNumber}: ${req.title}`,
                       transactionDate: new Date().toISOString().slice(0, 10),
                       recordedBy: user.id,
-                    })
-                  }
-                  className="oc-btn-primary self-start !h-12"
+                    });
+                    } catch (err) {
+                      setPayError(err instanceof Error ? err.message : 'Could not pay out.');
+                    }
+                  }}
+                  className="oc-btn-primary self-start !h-12 disabled:opacity-50"
                 >
-                  Disburse via Mobile Money
+                  Disburse from church money
                 </button>
               </DarkCard>
-            ))}
+              );
+            })}
             <Card className="lg:hidden">
               <Stats
                 items={[
-                  { label: `Spent in ${new Date().toLocaleDateString('en-GB', { month: 'short' })}`, value: num(spent), color: '#B42318' },
-                  { label: 'Awaiting payout', value: num(approvedReqs.reduce((t, r) => t + requisitionAsk(r) - r.amountPaid, 0)), color: '#A15C00' },
+                  { label: 'Left to spend', value: num(pos.available), color: pos.available < 0 ? '#B42318' : '#116B43' },
+                  { label: 'Spent', value: num(spent), color: '#B42318' },
+                  { label: 'Awaiting', value: num(awaiting), color: '#A15C00' },
                 ]}
               />
             </Card>
@@ -911,7 +1003,7 @@ const OutflowsAndRemittancesView: React.FC = () => {
                     key={exp.id}
                     lead={<Tile icon={Receipt} tone="red" />}
                     title={exp.description}
-                    sub={`${formatDate(exp.transactionDate)} · ${exp.paymentMethod}`}
+                    sub={`From church money · ${formatDate(exp.transactionDate)} · ${exp.paymentMethod}`}
                     trail={<span className="oc-num text-[15px] text-church-neg whitespace-nowrap">−{num(exp.amount)}</span>}
                   />
                 ))}
@@ -920,13 +1012,18 @@ const OutflowsAndRemittancesView: React.FC = () => {
           </>
         }
         side={
-          <DarkCard className="hidden lg:flex" eyebrow={`This month · ${currency}`} title={<span className="tabular-nums">{num(income - spent)} net</span>}>
+          <DarkCard className="hidden lg:flex" eyebrow={`Church money · ${currency}`} title={<span className="tabular-nums">{num(pos.available)} left to spend</span>}>
             <DarkStats
               items={[
-                { label: 'Collected', value: num(income) },
+                { label: 'Partnership in', value: num(pos.partnershipIn), accent: true },
+                { label: 'Bacenta money', value: num(pos.bacentaIn), accent: true },
                 { label: 'Spent', value: num(spent) },
               ]}
             />
+            <DarkStats items={[{ label: 'Awaiting payout', value: num(awaiting) }]} />
+            <span className="text-[13px] leading-snug text-church-mist">
+              Tithe and offertory are service totals and are never spent.
+            </span>
           </DarkCard>
         }
       />
@@ -980,6 +1077,10 @@ const OutflowsAndRemittancesView: React.FC = () => {
             />
             <DateInput label="Date" value={expDate} onChange={setExpDate} required />
           </div>
+          <span className="text-[13px] text-church-muted block">
+            Paid from church money · {num(pos.available)} {currency} left to spend
+          </span>
+          {expError && <span className="text-sm text-church-neg font-semibold block">{expError}</span>}
           <button
             type="submit"
             className="oc-btn-primary w-full"
@@ -1003,6 +1104,7 @@ export const FinanceModule: React.FC = () => {
     <Routes>
       <Route path="collections" element={<ServiceCollectionsView />} />
       <Route path="partners" element={<PartnerRegisterView />} />
+      <Route path="partners/report" element={<FinanceReportView />} />
       <Route path="approvals" element={<FinanceApprovalsView />} />
       <Route path="outflows" element={<OutflowsAndRemittancesView />} />
       <Route

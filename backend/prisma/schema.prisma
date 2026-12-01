@@ -9,7 +9,7 @@ generator client {
 datasource db {
   provider  = "postgresql"
   url       = env("DATABASE_URL") // Supabase Transaction Pooler (:6543?pgbouncer=true)
-  directUrl = env("DIRECT_URL")   // Supabase Session/Direct URL (:5432) for migrations
+  directUrl = env("DIRECT_URL") // Supabase Session/Direct URL (:5432) for migrations
 }
 
 // ─── ENUMS ───────────────────────────────────────────────────────────────────
@@ -132,29 +132,29 @@ enum SoulStatus {
 // ─── MODELS ──────────────────────────────────────────────────────────────────
 
 model Tenant {
-  id        String   @id @default(uuid()) @db.Uuid
-  name      String
-  slug      String   @unique
-  logoUrl   String   @default("/logo.jpg") @map("logo_url")
-  currency  String   @default("UGX")
-  city      String   @default("")
-  country   String   @default("")
-  status              String   @default("ACTIVE") // ACTIVE | SUSPENDED
-  subscriptionStatus  String   @default("TRIALING") @map("subscription_status") // TRIALING | ACTIVE | PAST_DUE | SUSPENDED
-  monthlyFee          Decimal  @default(50000) @map("monthly_fee") @db.Decimal(12, 2)
-  trialEndsAt         DateTime @default(now()) @map("trial_ends_at")
-  subscriptionEndsAt  DateTime? @map("subscription_ends_at")
-  lastPaidAt          DateTime? @map("last_paid_at")
+  id                 String    @id @default(uuid()) @db.Uuid
+  name               String
+  slug               String    @unique
+  logoUrl            String    @default("/logo.jpg") @map("logo_url")
+  currency           String    @default("UGX")
+  city               String    @default("")
+  country            String    @default("")
+  status             String    @default("ACTIVE") // ACTIVE | SUSPENDED
+  subscriptionStatus String    @default("TRIALING") @map("subscription_status") // TRIALING | ACTIVE | PAST_DUE | SUSPENDED
+  monthlyFee         Decimal   @default(50000) @map("monthly_fee") @db.Decimal(12, 2)
+  trialEndsAt        DateTime  @default(now()) @map("trial_ends_at")
+  subscriptionEndsAt DateTime? @map("subscription_ends_at")
+  lastPaidAt         DateTime? @map("last_paid_at")
   // Church profile (shown on receipts and in the pastor's Get started flow)
-  shortName           String?   @map("short_name")
-  address             String?
-  phone               String?
-  email               String?
-  timezone            String?
-  launchDate          String?   @map("launch_date")
-  setupCompletedAt    DateTime? @map("setup_completed_at")
-  createdAt           DateTime @default(now()) @map("created_at")
-  updatedAt           DateTime @updatedAt @map("updated_at")
+  shortName          String?   @map("short_name")
+  address            String?
+  phone              String?
+  email              String?
+  timezone           String?
+  launchDate         String?   @map("launch_date")
+  setupCompletedAt   DateTime? @map("setup_completed_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
 
   departments                 Department[]
   users                       User[]
@@ -183,6 +183,9 @@ model Tenant {
   discipleshipEnrollments     DiscipleshipEnrollment[]
   discipleshipAttendance      DiscipleshipAttendance[]
   discipleshipSettings        DiscipleshipSettings?
+  discipleshipCourses         DiscipleshipCourse[]
+  discipleshipLessons         DiscipleshipLesson[]
+  firstTimerFollowups         FirstTimerFollowup[]
 
   @@map("tenants")
 }
@@ -261,33 +264,34 @@ model User {
 }
 
 model Member {
-  id           String   @id @default(uuid()) @db.Uuid
-  tenantId     String   @map("tenant_id") @db.Uuid
-  fullName     String   @map("full_name")
-  phoneNumber  String   @map("phone_number")
-  gender       String   @default("Female")
-  residence    String   @default("General")
-  bacentaId    String?  @map("bacenta_id") @db.Uuid
-  campusId     String?  @map("campus_id") @db.Uuid
-  isFirstTimer Boolean  @default(false) @map("is_first_timer")
-  joinedAt     String   @map("joined_at") // YYYY-MM-DD
-  isActive     Boolean  @default(true) @map("is_active")
-  createdAt    DateTime @default(now()) @map("created_at")
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  fullName       String    @map("full_name")
+  phoneNumber    String    @map("phone_number")
+  gender         String    @default("Female")
+  residence      String    @default("General")
+  bacentaId      String?   @map("bacenta_id") @db.Uuid
+  campusId       String?   @map("campus_id") @db.Uuid
+  isFirstTimer   Boolean   @default(false) @map("is_first_timer")
+  joinedAt       String    @map("joined_at") // YYYY-MM-DD
+  isActive       Boolean   @default(true) @map("is_active")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  becameMemberAt DateTime? @map("became_member_at")
 
-  tenant              Tenant                        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  bacenta             FellowshipUnit?               @relation("BacentaMembers", fields: [bacentaId], references: [id], onDelete: SetNull)
-  campus              FellowshipUnit?               @relation("CampusMembers", fields: [campusId], references: [id], onDelete: SetNull)
-  servingMembers      ServingMember[]
-  serviceAttendance   ServiceAttendance[]
-  partners            Partner[]
-  deptContributions   DeptContribution[]
-  financeTransactions FinanceTransaction[]
-  meetingAttendance   FellowshipMeetingAttendance[]
-  teleReachouts       TeleReachout[]
-  absenteeFollowups   AbsenteeFollowup[]
+  tenant                  Tenant                        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  bacenta                 FellowshipUnit?               @relation("BacentaMembers", fields: [bacentaId], references: [id], onDelete: SetNull)
+  campus                  FellowshipUnit?               @relation("CampusMembers", fields: [campusId], references: [id], onDelete: SetNull)
+  servingMembers          ServingMember[]
+  serviceAttendance       ServiceAttendance[]
+  partners                Partner[]
+  deptContributions       DeptContribution[]
+  financeTransactions     FinanceTransaction[]
+  meetingAttendance       FellowshipMeetingAttendance[]
+  teleReachouts           TeleReachout[]
+  absenteeFollowups       AbsenteeFollowup[]
   discipleshipEnrollments DiscipleshipEnrollment[]
   discipleshipAttendance  DiscipleshipAttendance[]
-  discipleshipTrainer     DiscipleshipClass[]     @relation("DiscipleshipTrainer")
+  discipleshipTrainer     DiscipleshipClass[]           @relation("DiscipleshipTrainer")
 
   @@index([tenantId, fullName, phoneNumber])
   @@map("members")
@@ -315,13 +319,13 @@ model Child {
 }
 
 model ServingMember {
-  id           String @id @default(uuid()) @db.Uuid
-  tenantId     String @map("tenant_id") @db.Uuid
-  departmentId String @map("department_id") @db.Uuid
-  memberId     String @map("member_id") @db.Uuid
-  servingRole  String @default("Member") @map("serving_role")
+  id           String  @id @default(uuid()) @db.Uuid
+  tenantId     String  @map("tenant_id") @db.Uuid
+  departmentId String  @map("department_id") @db.Uuid
+  memberId     String  @map("member_id") @db.Uuid
+  servingRole  String  @default("Member") @map("serving_role")
   userId       String? @map("user_id") @db.Uuid
-  joinedDeptAt String @map("joined_dept_at")
+  joinedDeptAt String  @map("joined_dept_at")
 
   tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   department Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
@@ -458,13 +462,13 @@ model Workplan {
 }
 
 model WorkplanItem {
-  id         String   @id @default(uuid()) @db.Uuid
-  workplanId String   @map("workplan_id") @db.Uuid
+  id         String @id @default(uuid()) @db.Uuid
+  workplanId String @map("workplan_id") @db.Uuid
   activity   String
-  itemName   String   @map("item_name")
-  quantity   Int      @default(1)
-  unitCost   Float    @map("unit_cost")
-  totalCost  Float    @map("total_cost")
+  itemName   String @map("item_name")
+  quantity   Int    @default(1)
+  unitCost   Float  @map("unit_cost")
+  totalCost  Float  @map("total_cost")
 
   workplan Workplan @relation(fields: [workplanId], references: [id], onDelete: Cascade)
 
@@ -472,22 +476,22 @@ model WorkplanItem {
 }
 
 model Requisition {
-  id                String            @id @default(uuid()) @db.Uuid
-  tenantId          String            @map("tenant_id") @db.Uuid
-  departmentId      String            @map("department_id") @db.Uuid
-  workplanId        String?           @map("workplan_id") @db.Uuid
-  serviceId         String?           @map("service_id") @db.Uuid
-  requisitionNumber String            @map("requisition_number")
-  title             String
-  itemsJson         Json              @default("[]") @map("items_json")
-  totalAmount       Float             @map("total_amount")
-  deptContributionAmount Float        @default(0) @map("dept_contribution_amount")
-  amountPaid        Float             @default(0) @map("amount_paid")
-  status            RequisitionStatus @default(PENDING_ADMIN)
-  rejectionReason   String            @default("") @map("rejection_reason")
-  requestedBy       String?           @map("requested_by") @db.Uuid
-  requestedAt       String            @map("requested_at")
-  createdAt         DateTime          @default(now()) @map("created_at")
+  id                     String            @id @default(uuid()) @db.Uuid
+  tenantId               String            @map("tenant_id") @db.Uuid
+  departmentId           String            @map("department_id") @db.Uuid
+  workplanId             String?           @map("workplan_id") @db.Uuid
+  serviceId              String?           @map("service_id") @db.Uuid
+  requisitionNumber      String            @map("requisition_number")
+  title                  String
+  itemsJson              Json              @default("[]") @map("items_json")
+  totalAmount            Float             @map("total_amount")
+  deptContributionAmount Float             @default(0) @map("dept_contribution_amount")
+  amountPaid             Float             @default(0) @map("amount_paid")
+  status                 RequisitionStatus @default(PENDING_ADMIN)
+  rejectionReason        String            @default("") @map("rejection_reason")
+  requestedBy            String?           @map("requested_by") @db.Uuid
+  requestedAt            String            @map("requested_at")
+  createdAt              DateTime          @default(now()) @map("created_at")
 
   tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   department          Department           @relation(fields: [departmentId], references: [id], onDelete: Cascade)
@@ -518,6 +522,9 @@ model FinanceTransaction {
   referenceCode    String          @default("") @map("reference_code")
   description      String          @default("")
   isVerified       Boolean         @default(true) @map("is_verified")
+  receiptStatus    String          @default("RECEIVED") @map("receipt_status") // PENDING | RECEIVED | REJECTED
+  confirmedBy      String?         @map("confirmed_by") @db.Uuid
+  confirmedAt      DateTime?       @map("confirmed_at")
   transactionDate  String          @map("transaction_date")
   recordedBy       String?         @map("recorded_by") @db.Uuid
   createdAt        DateTime        @default(now()) @map("created_at")
@@ -624,7 +631,7 @@ model AbsenteeFollowup {
   followedBy          String?        @map("followed_by") @db.Uuid
   updatedAt           DateTime       @updatedAt @map("updated_at")
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   member Member? @relation(fields: [memberId], references: [id], onDelete: Cascade)
   child  Child?  @relation(fields: [childId], references: [id], onDelete: Cascade)
 
@@ -741,6 +748,8 @@ model DiscipleshipClass {
   startTime       String   @default("18:00") @map("start_time") // HH:MM
   trainerMemberId String?  @map("trainer_member_id") @db.Uuid
   trainerName     String   @default("") @map("trainer_name")
+  courseId        String?  @map("course_id") @db.Uuid
+  lessonId        String?  @map("lesson_id") @db.Uuid
   createdBy       String?  @map("created_by") @db.Uuid
   createdAt       DateTime @default(now()) @map("created_at")
 
@@ -796,4 +805,54 @@ model DiscipleshipSettings {
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@map("discipleship_settings")
+}
+
+/// A discipleship class such as Foundations — a set of lessons taken in order.
+model DiscipleshipCourse {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  departmentId String   @map("department_id") @db.Uuid
+  name         String
+  audience     String   @default("")
+  createdBy    String?  @map("created_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  tenant  Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  lessons DiscipleshipLesson[]
+
+  @@index([tenantId])
+  @@map("discipleship_courses")
+}
+
+model DiscipleshipLesson {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  courseId  String   @map("course_id") @db.Uuid
+  position  Int      @default(1)
+  title     String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  tenant Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  course DiscipleshipCourse @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, courseId])
+  @@map("discipleship_lessons")
+}
+
+/// Tele Pastoring's weekly note while following up a first timer for 4 Sundays.
+model FirstTimerFollowup {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  memberId    String   @map("member_id") @db.Uuid
+  weekNumber  Int      @map("week_number")
+  note        String   @default("")
+  contactMode String   @default("") @map("contact_mode")
+  completedBy String?  @map("completed_by") @db.Uuid
+  completedAt DateTime @default(now()) @map("completed_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([memberId, weekNumber])
+  @@index([tenantId])
+  @@map("first_timer_followups")
 }

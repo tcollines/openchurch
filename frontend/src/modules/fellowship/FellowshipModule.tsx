@@ -463,7 +463,7 @@ const HodUnitFinanceView: React.FC<FellowshipProps> = ({ unitType }) => {
 
   const units = FellowshipService.getUnits(activeTenantId, unitType);
   const txs = FinanceService.getTransactions(activeTenantId).filter(
-    (t) => t.sourceScope === scope
+    (t) => t.sourceScope === scope && (t.receiptStatus ?? 'RECEIVED') !== 'REJECTED'
   );
 
   const totalCollected = txs.reduce((s, t) => s + t.amount, 0);
@@ -910,10 +910,11 @@ const LeaderMeetingFinanceView: React.FC<FellowshipProps> = ({ unitType }) => {
     setRefCode('');
   };
 
-  const sentTotal = unitTxs.reduce((t, x) => t + x.amount, 0);
+  const status = (t: (typeof unitTxs)[number]) => t.receiptStatus ?? 'RECEIVED';
+  const waitingTotal = unitTxs.filter((t) => status(t) === 'PENDING').reduce((a, x) => a + x.amount, 0);
   return (
     <>
-      <PageHeader title="Meeting finance" subtitle={`Send what was collected at ${myUnit.name} to Finance.`} />
+      <PageHeader title="Meeting finance" subtitle={`Send what was collected at ${myUnit.name}. It counts once Finance confirms they received it.`} />
       <Columns
         main={
           <Card as="form" onSubmit={handleSubmitFinance} className="!gap-4">
@@ -949,13 +950,14 @@ const LeaderMeetingFinanceView: React.FC<FellowshipProps> = ({ unitType }) => {
             <button type="submit" className="oc-btn-primary w-full !h-14 !text-base">
               Send to Finance
             </button>
+            <span className="oc-sub text-center -mt-1">Finance gets it to confirm. Until then it shows as “Awaiting Finance”.</span>
           </Card>
         }
         side={
           unitTxs.length === 0 ? (
             <EmptyState icon={Coins} title="Nothing sent yet" />
           ) : (
-            <ListCard title="Sent" aside={`${currency} ${num(sentTotal)}`}>
+            <ListCard title="Sent" aside={waitingTotal ? `${num(waitingTotal)} waiting` : currency}>
               {unitTxs.map((tx) => {
                 const tithe = tx.category === FinanceCategory.TITHE;
                 return (
@@ -964,7 +966,14 @@ const LeaderMeetingFinanceView: React.FC<FellowshipProps> = ({ unitType }) => {
                     lead={<Tile icon={tithe ? Wallet : Coins} tone={tithe ? 'blue' : 'amber'} />}
                     title={tithe ? 'Tithe' : 'Offertory'}
                     sub={`${formatDate(tx.transactionDate)} · ${tx.paymentMethod}`}
-                    trail={<span className="oc-num text-[15px] whitespace-nowrap">{num(tx.amount)}</span>}
+                    trail={
+                      <span className="flex flex-col items-end gap-1">
+                        <span className={`oc-num text-[15px] whitespace-nowrap ${status(tx) === 'REJECTED' ? 'line-through text-church-muted' : ''}`}>{num(tx.amount)}</span>
+                        <Badge kind={status(tx) === 'RECEIVED' ? 'ok' : status(tx) === 'PENDING' ? 'warn' : 'bad'}>
+                          {status(tx) === 'RECEIVED' ? 'Received' : status(tx) === 'PENDING' ? 'Awaiting Finance' : 'Not received'}
+                        </Badge>
+                      </span>
+                    }
                   />
                 );
               })}

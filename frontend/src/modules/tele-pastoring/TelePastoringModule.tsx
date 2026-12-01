@@ -12,6 +12,8 @@ import {
   Send,
   Sparkles,
   Wallet,
+  Filter,
+  X,
 } from 'lucide-react';
 import {
   Avatar,
@@ -41,11 +43,16 @@ import { useAuth } from '@/context/AuthContext';
 import { useChurchStoreRefresh } from '@/hooks/useChurchStoreRefresh';
 import {
   AttendanceAndMemberService,
+  DepartmentService,
+  DiscipleshipService,
+  FellowshipService,
+  FirstTimerService,
   TelePastoringService,
 } from '@/services/churchService';
 import {
   AbsenteeStatus,
   DepartmentCode,
+  FellowshipUnitType,
   ReachoutMode,
   UserRole,
 } from '@/shared/enums';
@@ -65,6 +72,7 @@ import {
 } from '@/components/ui/FormControls';
 import { HodMoreTab } from '@/components/hod-more/HodMoreTab';
 import { SoulWonTab } from './SoulsWon';
+import { FirstTimersView, FollowupSwitch, MemberFilterForm, MemberFilters, NO_FILTERS, activeFilterLabels } from './FirstTimers';
 
 const ThreeMissedServicesView: React.FC = () => {
   useChurchStoreRefresh();
@@ -418,7 +426,8 @@ const SoulsFourWeekTrackerView: React.FC = () => {
   const shown = soulFilter === 'progress' ? inProgress : integratedSouls;
   return (
     <>
-      <PageHeader title="Souls" subtitle="Mark who gave their life to Christ, then care for them until they’re part of the family." />
+      <PageHeader title="Follow-up" subtitle="Four weeks of care for every new believer and first timer, until they’re part of the family." />
+      <FollowupSwitch active="souls" firstCount={FirstTimerService.getFirstTimers(activeTenantId).length} />
       <Chips
         items={[
           { value: 'won', label: 'Soul won', count: souls.filter((x) => x.wonDate === today).length },
@@ -565,13 +574,70 @@ const TeleMembersDashboardView: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [filters, setFilters] = useState<MemberFilters>(NO_FILTERS);
+  const [filterOpen, setFilterOpen] = useState(false);
+
+  // What we know about each member for the filters.
+  const bacentas = FellowshipService.getUnits(activeTenantId, FellowshipUnitType.BACENTA);
+  const departments = DepartmentService.getDepartments(activeTenantId).filter((d) => d.code !== DepartmentCode.ADMIN);
+  const serving = DepartmentService.getServingMembers(activeTenantId);
+  const courses = DiscipleshipService.getCourses(activeTenantId);
+  const stageOf = new Map(DiscipleshipService.progress(activeTenantId).map((p) => [p.enrollment.memberId, p.stage]));
+  const courseProg = DiscipleshipService.courseProgress(activeTenantId);
+  const deptsOf = (memberId: string) => [...new Set(serving.filter((x) => x.memberId === memberId).map((x) => x.departmentId))];
+  const deptName = (id: string) => {
+    const d = departments.find((x) => x.id === id);
+    return d ? d.name : 'Department';
+  };
+  const courseName = (id: string) => courses.find((c) => c.id === id)?.name ?? 'class';
+  const passes = (m: (typeof members)[number]) => {
+    const f = filters;
+    if (f.bacenta === 'in' && !m.bacentaId) return false;
+    if (f.bacenta === 'none' && m.bacentaId) return false;
+    const stage = stageOf.get(m.id);
+    const cp = courseProg.get(m.id);
+    if (f.disc === 'none' && stage) return false;
+    if (f.disc === 'progress' && !(stage === 'IN_PROGRESS' || stage === 'ENROLLED')) return false;
+    if (f.disc === 'completed' && !(stage === 'COMPLETED' || (cp && cp.completedCourses.size > 0))) return false;
+    if (f.courseId) {
+      const hit = f.courseStatus === 'completed' ? cp?.completedCourses.has(f.courseId) : cp?.attendedCourses.has(f.courseId);
+      if (!hit) return false;
+    }
+    const mine = deptsOf(m.id);
+    if (f.dept === 'serving' && mine.length === 0) return false;
+    if (f.dept === 'none' && mine.length > 0) return false;
+    if (f.deptId && !mine.includes(f.deptId)) return false;
+    return true;
+  };
+  const chipsOn = activeFilterLabels(filters, courseName, deptName);
+  const tagsFor = (m: (typeof members)[number]) => {
+    const t: { label: string; kind: 'warn' | 'neutral' | 'ok' }[] = [];
+    t.push(m.bacentaId ? { label: bacentas.find((b) => b.id === m.bacentaId)?.name ?? 'Bacenta', kind: 'neutral' } : { label: 'No bacenta', kind: 'warn' });
+    const stage = stageOf.get(m.id);
+    t.push(!stage ? { label: 'No classes', kind: 'warn' } : stage === 'COMPLETED' ? { label: 'Discipleship done', kind: 'ok' } : { label: 'In discipleship', kind: 'neutral' });
+    const mine = deptsOf(m.id);
+    if (mine.length === 0) t.push({ label: 'Not in a dept', kind: 'warn' });
+    else mine.slice(0, 2).forEach((d) => t.push({ label: deptName(d), kind: 'neutral' }));
+    return t;
+  };
 
   const filtered = members.filter(
     (m) =>
-      !search.trim() ||
-      m.fullName.toLowerCase().includes(search.toLowerCase()) ||
-      m.phoneNumber.includes(search) ||
-      m.residence.toLowerCase().includes(search.toLowerCase())
+      (!search.trim() ||
+        m.fullName.toLowerCase().includes(search.toLowerCase()) ||
+        m.phoneNumber.includes(search) ||
+        m.residence.toLowerCase().includes(search.toLowerCase())) &&
+      passes(m)
+  );
+  const filterForm = (
+    <MemberFilterForm
+      value={filters}
+      onChange={setFilters}
+      courses={courses}
+      departments={departments}
+      resultCount={members.filter(passes).length}
+      onDone={() => setFilterOpen(false)}
+    />
   );
 
   const inspectMember = members.find((m) => m.id === selectedMemberId) ?? null;
@@ -579,8 +645,48 @@ const TeleMembersDashboardView: React.FC = () => {
   return (
     <>
       <PageHeader title="Members" subtitle="Attendance and pastoral history for every member." />
-      <SearchField value={search} onChange={setSearch} placeholder="Search name, phone or area" />
-      <ListCard>
+      <div className="grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)] gap-4 lg:gap-5 items-start">
+      <Card className="hidden lg:flex !gap-4 lg:sticky lg:top-6">
+        <span className="font-display text-[17px] font-bold">Filters</span>
+        {filterForm}
+      </Card>
+      <div className="flex flex-col gap-3 min-w-0">
+      <div className="flex gap-2.5">
+        <div className="flex-1 min-w-0">
+          <SearchField value={search} onChange={setSearch} placeholder="Search name, phone or area" />
+        </div>
+        <button
+          type="button"
+          onClick={() => setFilterOpen(true)}
+          aria-label="Filter members"
+          className={`lg:hidden relative w-[50px] h-[50px] shrink-0 rounded-2xl flex items-center justify-center ${chipsOn.length ? 'bg-church-forest text-church-lime' : 'bg-white text-church-text'}`}
+        >
+          <Filter className="w-5 h-5" />
+          {chipsOn.length > 0 && (
+            <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-church-lime text-church-forest text-[11px] font-bold leading-5 text-center">{chipsOn.length}</span>
+          )}
+        </button>
+      </div>
+      {chipsOn.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {chipsOn.map((c) => (
+            <button
+              key={c.key + c.label}
+              type="button"
+              onClick={() => setFilters({ ...filters, [c.key]: NO_FILTERS[c.key] })}
+              className="h-[34px] pl-3 pr-2 rounded-full bg-church-forest text-white inline-flex items-center gap-1.5 text-[13px] font-semibold"
+            >
+              {c.label}
+              <X className="w-3.5 h-3.5 text-church-lime" />
+            </button>
+          ))}
+          <button type="button" onClick={() => setFilters(NO_FILTERS)} className="text-sm font-semibold underline">
+            Clear
+          </button>
+        </div>
+      )}
+      <ListCard title={chipsOn.length ? `${filtered.length} ${filtered.length === 1 ? 'person' : 'people'}` : undefined} aside={chipsOn.length ? `of ${members.length} members` : undefined}>
+        {filtered.length === 0 && <p className="oc-sub py-6 text-center">No one matches these filters.</p>}
         {filtered.map((m) => {
           const attended = allAtt.filter((a) => a.memberId === m.id).length;
           const pct = services.length > 0 ? Math.round((attended / services.length) * 100) : 0;
@@ -593,6 +699,15 @@ const TeleMembersDashboardView: React.FC = () => {
                   <span className="oc-sub truncate">
                     {m.residence} · {pct}% attendance
                   </span>
+                  {chipsOn.length > 0 && (
+                    <span className="flex flex-wrap gap-1.5 pt-1">
+                      {tagsFor(m).map((t) => (
+                        <Badge key={t.label} kind={t.kind}>
+                          {t.label}
+                        </Badge>
+                      ))}
+                    </span>
+                  )}
                 </span>
                 <span className="hidden sm:flex w-36">
                   <MiniBar pct={pct} />
@@ -603,6 +718,12 @@ const TeleMembersDashboardView: React.FC = () => {
           );
         })}
       </ListCard>
+      </div>
+      </div>
+
+      <MobileSheet open={filterOpen} onClose={() => setFilterOpen(false)} title="Filter members" subtitle="Combine filters to find exactly who you need.">
+        {filterForm}
+      </MobileSheet>
 
       <MobileSheet
         open={Boolean(inspectMember)}
@@ -652,6 +773,7 @@ export const TelePastoringModule: React.FC = () => {
       <Route path="absentees" element={<ThreeMissedServicesView />} />
       <Route path="reachout" element={<SubmitReachoutReportView />} />
       <Route path="souls" element={<SoulsFourWeekTrackerView />} />
+      <Route path="first-timers" element={<FirstTimersView />} />
       <Route path="members" element={<TeleMembersDashboardView />} />
       <Route
         path="more"

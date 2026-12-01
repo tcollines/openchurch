@@ -34,6 +34,9 @@ import {
   DiscipleshipEnrollment,
   DiscipleshipAttendance,
   DiscipleshipSettings,
+  DiscipleshipCourse,
+  DiscipleshipLesson,
+  FirstTimerFollowup,
   AccountabilityItem,
   RequisitionLineItem,
   Service,
@@ -114,7 +117,7 @@ const migrateDb = (db: OpenChurchDatabase): OpenChurchDatabase => {
     db.requisitionAccountabilities = [];
     changed = true;
   }
-  for (const k of ['discipleshipClasses', 'discipleshipEnrollments', 'discipleshipAttendance', 'discipleshipSettings'] as const) {
+  for (const k of ['discipleshipClasses', 'discipleshipEnrollments', 'discipleshipAttendance', 'discipleshipSettings', 'discipleshipCourses', 'discipleshipLessons', 'firstTimerFollowups'] as const) {
     if (!Array.isArray(db[k])) {
       (db as unknown as Record<string, unknown[]>)[k] = [];
       changed = true;
@@ -184,6 +187,9 @@ const SYNCED_KEYS = [
   'discipleshipEnrollments',
   'discipleshipAttendance',
   'discipleshipSettings',
+  'discipleshipCourses',
+  'discipleshipLessons',
+  'firstTimerFollowups',
 ] as const;
 type SyncedKey = (typeof SYNCED_KEYS)[number];
 type WithId = { id: string; tenantId?: string };
@@ -590,6 +596,9 @@ export const PlatformService = {
         draft.discipleshipEnrollments = keepOther(draft.discipleshipEnrollments);
         draft.discipleshipAttendance = keepOther(draft.discipleshipAttendance);
         draft.discipleshipSettings = keepOther(draft.discipleshipSettings);
+        draft.discipleshipCourses = keepOther(draft.discipleshipCourses);
+        draft.discipleshipLessons = keepOther(draft.discipleshipLessons);
+        draft.firstTimerFollowups = keepOther(draft.firstTimerFollowups);
 
         // Keep core departments (remove custom departments for this church)
         if (remoteDepartments && remoteDepartments.length > 0) {
@@ -682,6 +691,9 @@ export const PlatformService = {
         if (Array.isArray(snap.discipleshipEnrollments)) draft.discipleshipEnrollments = snap.discipleshipEnrollments;
         if (Array.isArray(snap.discipleshipAttendance)) draft.discipleshipAttendance = snap.discipleshipAttendance;
         if (Array.isArray(snap.discipleshipSettings)) draft.discipleshipSettings = snap.discipleshipSettings;
+        if (Array.isArray(snap.discipleshipCourses)) draft.discipleshipCourses = snap.discipleshipCourses;
+        if (Array.isArray(snap.discipleshipLessons)) draft.discipleshipLessons = snap.discipleshipLessons;
+        if (Array.isArray(snap.firstTimerFollowups)) draft.firstTimerFollowups = snap.firstTimerFollowups;
         if (Array.isArray(snap.subscriptionPayments)) {
           draft.subscriptionPayments = snap.subscriptionPayments.map((p) => ({
             ...p,
@@ -1518,6 +1530,42 @@ export const AttendanceAndMemberService = {
 
 // ─── FINANCE & PARTNER REGISTER SERVICE ───────────────────────────────────────
 
+function partnershipPositionOf(tenantId: string, from?: string, to?: string) {
+  const txs = dbCache.financeTransactions.filter(
+    (tx) => tx.tenantId === tenantId && (!from || tx.transactionDate >= from) && (!to || tx.transactionDate <= to)
+  );
+  const sum = (f: (tx: FinanceTransaction) => boolean) => txs.filter(f).reduce((t, x) => t + Number(x.amount || 0), 0);
+  const partnershipIn = sum((tx) => tx.type === FinanceType.INCOME && tx.category === FinanceCategory.PARTNERSHIP);
+  const offertory = sum((tx) => tx.type === FinanceType.INCOME && tx.category === FinanceCategory.OFFERTORY);
+  const tithe = sum((tx) => tx.type === FinanceType.INCOME && tx.category === FinanceCategory.TITHE);
+  const isUnitMoney = (tx: FinanceTransaction) =>
+    tx.type === FinanceType.INCOME &&
+    (tx.sourceScope === FinanceScope.BACENTA_MEETING || tx.sourceScope === FinanceScope.CAMPUS_MEETING);
+  // Bacenta/Campus money counts once Finance confirms they received it (older records count as received).
+  const bacentaIn = sum((tx) => isUnitMoney(tx) && (tx.receiptStatus ?? 'RECEIVED') === 'RECEIVED');
+  const bacentaPending = sum((tx) => isUnitMoney(tx) && tx.receiptStatus === 'PENDING');
+  const spent = sum((tx) => tx.type === FinanceType.EXPENSE);
+  const churchIn = partnershipIn + bacentaIn;
+  return {
+    partnershipIn,
+    bacentaIn,
+    bacentaPending,
+    churchIn,
+    spent,
+    available: churchIn - spent,
+    offertory,
+    tithe,
+    recorded: offertory + tithe,
+  };
+}
+
+/** Bacenta/Campus money is church money only once Finance confirms receipt. */
+export const isChurchMoney = (tx: FinanceTransaction): boolean =>
+  tx.type === FinanceType.INCOME &&
+  (tx.category === FinanceCategory.PARTNERSHIP ||
+    ((tx.sourceScope === FinanceScope.BACENTA_MEETING || tx.sourceScope === FinanceScope.CAMPUS_MEETING) &&
+      (tx.receiptStatus ?? 'RECEIVED') === 'RECEIVED'));
+
 export const FinanceService = {
   getPartners(tenantId: string): Partner[] {
     return dbCache.partners
@@ -1652,6 +1700,174 @@ export const FinanceService = {
     return tx;
   },
 
+  /**
+   * Partnership can be recorded any day — no service needed. A pledge payment goes to a registered
+   * partner; a one-time offering can come from someone new, who is kept as a one-time giver.
+   */
+  recordPartnership(input: {
+    tenantId: string;
+    kind: 'PLEDGE' | 'ONE_TIME';
+    partnerId?: string | null;
+    giverName?: string;
+    giverPhone?: string;
+    amount: number;
+    paymentMethod: 'Cash' | 'Mobile Money' | 'Bank Transfer';
+    referenceCode?: string;
+    transactionDate: string;
+    serviceId?: string | null;
+    recordedBy: string;
+  }): FinanceTransaction {
+    if (!(input.amount > 0)) throw new Error('Enter an amount.');
+    let partnerId = input.partnerId ?? null;
+    if (!partnerId) {
+      if (input.kind === 'PLEDGE') throw new Error('Pick the partner this pledge payment is from.');
+      const name = (input.giverName ?? '').trim() || 'Well-wisher (no name)';
+      const phone = (input.giverPhone ?? '').trim();
+      const known = phone
+        ? dbCache.partners.find((p) => p.tenantId === input.tenantId && p.phoneNumber === formatPhoneNumber(phone))
+        : null;
+      partnerId =
+        known?.id ??
+        FinanceService.createPartner({
+          tenantId: input.tenantId,
+          fullName: name,
+          phoneNumber: phone,
+          email: '',
+          tierOrPledge: 'One-time giver',
+          monthlyPledge: 0,
+          frequency: 'One-Time',
+        }).id;
+    }
+    const partner = dbCache.partners.find((p) => p.id === partnerId);
+    return FinanceService.recordServiceIncome({
+      tenantId: input.tenantId,
+      serviceId: input.serviceId || null,
+      category: FinanceCategory.PARTNERSHIP,
+      partnerId,
+      amount: input.amount,
+      paymentMethod: input.paymentMethod,
+      referenceCode: input.referenceCode,
+      description: `${input.kind === 'ONE_TIME' ? 'One-time offering' : 'Pledge payment'} — ${partner?.fullName ?? input.giverName ?? ''}`,
+      transactionDate: input.transactionDate,
+      recordedBy: input.recordedBy,
+    });
+  },
+
+  /** Bacenta/Campus money sent to Finance, waiting for Finance to confirm receipt. */
+  getUnitMoney(tenantId: string, status?: 'PENDING' | 'RECEIVED' | 'REJECTED'): FinanceTransaction[] {
+    return dbCache.financeTransactions
+      .filter(
+        (tx) =>
+          tx.tenantId === tenantId &&
+          tx.type === FinanceType.INCOME &&
+          (tx.sourceScope === FinanceScope.BACENTA_MEETING || tx.sourceScope === FinanceScope.CAMPUS_MEETING) &&
+          (!status || (tx.receiptStatus ?? 'RECEIVED') === status)
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  },
+
+  /** Finance confirms it received (or didn't receive) money a Bacenta/Campus sent. */
+  confirmUnitMoney(txId: string, received: boolean, confirmedBy: string): void {
+    saveDb((draft) => {
+      const tx = draft.financeTransactions.find((t) => t.id === txId);
+      if (!tx) return;
+      tx.receiptStatus = received ? 'RECEIVED' : 'REJECTED';
+      tx.isVerified = received;
+      tx.confirmedBy = confirmedBy;
+      tx.confirmedAt = new Date().toISOString();
+    });
+  },
+
+  /**
+   * Church money = partnership + bacenta money Finance has confirmed. Tithe and offertory are never spent.
+   * available = church money received − all expenses (optionally within a date range).
+   */
+  partnershipPosition(tenantId: string, from?: string, to?: string) {
+    return partnershipPositionOf(tenantId, from, to);
+  },
+
+  /** Income & expense report for one week or month, for accountability. */
+  buildReport(tenantId: string, kind: 'WEEKLY' | 'MONTHLY', anchor: string) {
+    const d = new Date(`${anchor}T00:00:00`);
+    let start: Date;
+    let end: Date;
+    if (kind === 'MONTHLY') {
+      start = new Date(d.getFullYear(), d.getMonth(), 1);
+      end = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+    } else {
+      const dow = (d.getDay() + 6) % 7; // Monday = 0
+      start = new Date(d.getFullYear(), d.getMonth(), d.getDate() - dow);
+      end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+    }
+    const iso = (x: Date) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+    const from = iso(start);
+    const to = iso(end);
+    const inRange = dbCache.financeTransactions.filter(
+      (tx) => tx.tenantId === tenantId && tx.transactionDate >= from && tx.transactionDate <= to
+    );
+    const partnerRows = new Map<string, { partnerId: string; name: string; tier: string; amount: number; count: number }>();
+    inRange
+      .filter((tx) => tx.type === FinanceType.INCOME && tx.category === FinanceCategory.PARTNERSHIP)
+      .forEach((tx) => {
+        const p = dbCache.partners.find((x) => x.id === tx.partnerId);
+        const key = tx.partnerId || tx.id;
+        const row = partnerRows.get(key) ?? { partnerId: key, name: p?.fullName ?? tx.description, tier: p?.tierOrPledge ?? '', amount: 0, count: 0 };
+        row.amount += Number(tx.amount || 0);
+        row.count += 1;
+        partnerRows.set(key, row);
+      });
+    const expenses = inRange
+      .filter((tx) => tx.type === FinanceType.EXPENSE)
+      .sort((a, b) => a.transactionDate.localeCompare(b.transactionDate))
+      .map((tx) => {
+        let status: { label: string; kind: 'ok' | 'warn' | 'bad' | 'neutral' } = { label: 'Recorded', kind: 'neutral' };
+        if (tx.requisitionId) {
+          const acc = (dbCache.requisitionAccountabilities ?? []).find((a) => a.requisitionId === tx.requisitionId);
+          status = !acc
+            ? { label: 'Awaiting accountability', kind: 'warn' }
+            : acc.status === 'ACCEPTED'
+              ? { label: 'Accounted', kind: 'ok' }
+              : acc.status === 'QUERIED'
+                ? { label: 'Queried', kind: 'bad' }
+                : { label: 'To check', kind: 'warn' };
+        } else if (tx.category === FinanceCategory.TELE_REACHOUT_EXPENSE) {
+          status = { label: 'Reachout', kind: 'neutral' };
+        }
+        const dept = tx.departmentId ? dbCache.departments.find((x) => x.id === tx.departmentId) : null;
+        const DEPT_LABEL: Record<string, string> = { FINANCE: 'Finance', BACENTA: 'Bacentas', AIRPORT_STARS: 'Airport Stars', TELE_PASTORING: 'Tele Pastoring', CHILDRENS_CHURCH: 'Children’s Church', CAMPUSES: 'Campuses', DISCIPLESHIP: 'Discipleship', ADMIN: 'Administration' };
+        const deptLabel = dept ? (dept.code && dept.code !== 'CUSTOM' ? DEPT_LABEL[dept.code] ?? dept.name : dept.name) : '';
+        return { tx, status, department: deptLabel };
+      });
+    const period = partnershipPositionOf(tenantId, from, to);
+    const unitRows = new Map<string, { unitId: string; name: string; amount: number; count: number }>();
+    inRange
+      .filter(
+        (tx) =>
+          tx.type === FinanceType.INCOME &&
+          (tx.sourceScope === FinanceScope.BACENTA_MEETING || tx.sourceScope === FinanceScope.CAMPUS_MEETING) &&
+          (tx.receiptStatus ?? 'RECEIVED') === 'RECEIVED'
+      )
+      .forEach((tx) => {
+        const key = tx.fellowshipUnitId || tx.id;
+        const unit = dbCache.fellowshipUnits.find((u) => u.id === tx.fellowshipUnitId);
+        const row = unitRows.get(key) ?? { unitId: key, name: unit?.name ?? tx.description, amount: 0, count: 0 };
+        row.amount += Number(tx.amount || 0);
+        row.count += 1;
+        unitRows.set(key, row);
+      });
+    return {
+      kind,
+      from,
+      to,
+      units: [...unitRows.values()].sort((a, b) => b.amount - a.amount),
+      partners: [...partnerRows.values()].sort((a, b) => b.amount - a.amount),
+      expenses,
+      ...period,
+      balance: period.churchIn - period.spent,
+      availableNow: partnershipPositionOf(tenantId).available,
+    };
+  },
+
   recordExpense(input: {
     tenantId: string;
     serviceId?: string | null;
@@ -1664,6 +1880,12 @@ export const FinanceService = {
     transactionDate: string;
     recordedBy: string;
   }): FinanceTransaction {
+    const available = partnershipPositionOf(input.tenantId).available;
+    if (Number(input.amount) > available) {
+      throw new Error(
+        `Not enough church money. Only ${Math.max(0, available).toLocaleString('en-US')} (partnership + bacenta money) is left to spend — tithe and offertory are never spent.`
+      );
+    }
     const tx: FinanceTransaction = {
       id: uid('ft'),
       tenantId: input.tenantId,
@@ -2054,7 +2276,10 @@ export const FellowshipService = {
       referenceCode:
         input.referenceCode?.trim() || `FLW-${Date.now().toString().slice(-5)}`,
       description: `${input.unitName} Meeting ${input.category}`,
-      isVerified: true,
+      isVerified: false,
+      receiptStatus: 'PENDING',
+      confirmedBy: null,
+      confirmedAt: null,
       transactionDate: input.transactionDate,
       recordedBy: input.recordedBy,
       createdAt: new Date().toISOString(),
@@ -2457,6 +2682,96 @@ const addOneMonth = (from: Date): Date => {
   d.setMonth(d.getMonth() + 1);
   if (d.getDate() < day) d.setDate(0); // 31 Jan → 28/29 Feb
   return d;
+};
+
+/* ── First timers · Tele Pastoring follows each one for 4 Sundays ─────────── */
+export type FirstTimerWeek = { serviceId: string | null; date: string | null; state: 'CAME' | 'MISSED' | 'NEXT'; note: FirstTimerFollowup | null };
+export type FirstTimerItem = {
+  member: Member;
+  firstDate: string;
+  firstServiceTitle: string;
+  weeks: FirstTimerWeek[];
+  came: number;
+  seen: number;
+  ready: boolean;
+};
+
+export const FirstTimerService = {
+  /** The 4 Sunday services from the person's first visit, with whether they came to each. */
+  weeksFor(tenantId: string, member: Member): { firstDate: string; firstServiceTitle: string; weeks: FirstTimerWeek[] } {
+    const services = [...dbCache.services].filter((s) => s.tenantId === tenantId).sort((a, b) => a.serviceDate.localeCompare(b.serviceDate));
+    const attended = new Set(dbCache.serviceAttendance.filter((a) => a.memberId === member.id).map((a) => a.serviceId));
+    const firstAtt = services.find((s) => attended.has(s.id));
+    const firstDate = [member.joinedAt, firstAtt?.serviceDate].filter(Boolean).sort()[0] ?? member.joinedAt;
+    const sundays = services.filter((s) => s.category === ServiceCategory.SUNDAY);
+    const pool = (sundays.length ? sundays : services).filter((s) => s.serviceDate >= firstDate);
+    // A first visit at a midweek service still counts as their first week.
+    if (firstAtt && !pool.some((s) => s.id === firstAtt.id) && firstAtt.serviceDate >= firstDate) pool.unshift(firstAtt);
+    const four = pool.slice(0, 4);
+    const notes = (dbCache.firstTimerFollowups ?? []).filter((n) => n.memberId === member.id);
+    const today = new Date().toISOString().slice(0, 10);
+    const weeks: FirstTimerWeek[] = [0, 1, 2, 3].map((i) => {
+      const svc = four[i];
+      const note = notes.find((n) => n.weekNumber === i + 1) ?? null;
+      if (!svc) return { serviceId: null, date: null, state: 'NEXT', note };
+      const state = attended.has(svc.id) ? 'CAME' : svc.serviceDate < today || svc.status === 'CLOSED' ? 'MISSED' : 'NEXT';
+      return { serviceId: svc.id, date: svc.serviceDate, state, note };
+    });
+    return { firstDate, firstServiceTitle: firstAtt?.title ?? four[0]?.title ?? '', weeks };
+  },
+
+  /** Everyone still in first-timer follow-up. */
+  getFirstTimers(tenantId: string): FirstTimerItem[] {
+    return dbCache.members
+      .filter((m) => m.tenantId === tenantId && m.isActive && m.isFirstTimer)
+      .map((member) => {
+        const { firstDate, firstServiceTitle, weeks } = FirstTimerService.weeksFor(tenantId, member);
+        const came = weeks.filter((w) => w.state === 'CAME').length;
+        const seen = weeks.filter((w) => w.state !== 'NEXT').length;
+        return { member, firstDate, firstServiceTitle, weeks, came, seen, ready: came >= 3 };
+      })
+      .sort((a, b) => Number(b.ready) - Number(a.ready) || b.firstDate.localeCompare(a.firstDate));
+  },
+
+  /** First timers who were made members (most recent first). */
+  getBecameMembers(tenantId: string): Member[] {
+    return dbCache.members
+      .filter((m) => m.tenantId === tenantId && m.becameMemberAt)
+      .sort((a, b) => String(b.becameMemberAt).localeCompare(String(a.becameMemberAt)));
+  },
+
+  logWeek(input: { tenantId: string; memberId: string; weekNumber: number; note: string; contactMode: string; completedBy: string }): FirstTimerFollowup {
+    if (!input.note.trim()) throw new Error('Write a short note about this week.');
+    const existing = (dbCache.firstTimerFollowups ?? []).find((n) => n.memberId === input.memberId && n.weekNumber === input.weekNumber);
+    const record: FirstTimerFollowup = {
+      id: existing?.id ?? uid('ftf'),
+      tenantId: input.tenantId,
+      memberId: input.memberId,
+      weekNumber: input.weekNumber,
+      note: input.note.trim(),
+      contactMode: input.contactMode,
+      completedBy: input.completedBy,
+      completedAt: new Date().toISOString(),
+    };
+    saveDb((draft) => {
+      draft.firstTimerFollowups = draft.firstTimerFollowups.filter((n) => n.id !== record.id);
+      draft.firstTimerFollowups.push(record);
+    });
+    return record;
+  },
+
+  /** They kept coming — move them from first timers into the members list. */
+  markAsMember(input: { tenantId: string; memberId: string; bacentaId: string | null; residence?: string; enrolInDiscipleship: boolean; by: string }): void {
+    saveDb((draft) => {
+      const m = draft.members.find((x) => x.id === input.memberId);
+      if (!m) return;
+      m.isFirstTimer = false;
+      m.becameMemberAt = new Date().toISOString();
+      if (input.bacentaId !== undefined) m.bacentaId = input.bacentaId;
+      if (input.residence?.trim()) m.residence = input.residence.trim();
+    });
+    if (input.enrolInDiscipleship) DiscipleshipService.enroll(input.tenantId, input.memberId, input.by);
+  },
 };
 
 export const SubscriptionService = {
@@ -3131,8 +3446,10 @@ export const DiscipleshipService = {
       .sort((a, b) => (b.classDate + b.startTime).localeCompare(a.classDate + a.startTime));
   },
 
-  createClass(input: { tenantId: string; departmentId: string; name: string; classDate: string; startTime: string; trainerMemberId: string | null; trainerName: string; createdBy: string }): DiscipleshipClass {
-    const name = input.name.trim();
+  createClass(input: { tenantId: string; departmentId: string; name: string; classDate: string; startTime: string; trainerMemberId: string | null; trainerName: string; createdBy: string; courseId?: string | null; lessonId?: string | null }): DiscipleshipClass {
+    const course = input.courseId ? (dbCache.discipleshipCourses ?? []).find((c) => c.id === input.courseId) : null;
+    const lesson = input.lessonId ? (dbCache.discipleshipLessons ?? []).find((l) => l.id === input.lessonId) : null;
+    const name = (course && lesson ? `${course.name} · Lesson ${lesson.position}: ${lesson.title}` : course ? course.name : input.name).trim();
     if (!name) throw new Error('Give the class a name.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.classDate)) throw new Error('Pick the class date.');
     if (!/^\d{2}:\d{2}$/.test(input.startTime)) throw new Error('Pick the class time.');
@@ -3147,6 +3464,8 @@ export const DiscipleshipService = {
       startTime: input.startTime,
       trainerMemberId: input.trainerMemberId,
       trainerName,
+      courseId: course?.id ?? null,
+      lessonId: lesson?.id ?? null,
       createdBy: input.createdBy,
       createdAt: new Date().toISOString(),
     };
@@ -3154,6 +3473,136 @@ export const DiscipleshipService = {
       draft.discipleshipClasses.unshift(record);
     });
     return record;
+  },
+
+  /* ── Classes (courses) and their lessons ── */
+  getCourses(tenantId: string): DiscipleshipCourse[] {
+    return (dbCache.discipleshipCourses ?? []).filter((c) => c.tenantId === tenantId).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  },
+
+  getLessons(courseId: string): DiscipleshipLesson[] {
+    return (dbCache.discipleshipLessons ?? []).filter((l) => l.courseId === courseId).sort((a, b) => a.position - b.position);
+  },
+
+  createCourse(input: { tenantId: string; departmentId: string; name: string; audience: string; lessons: string[]; createdBy: string }): DiscipleshipCourse {
+    const name = input.name.trim();
+    if (!name) throw new Error('Give the class a name.');
+    const titles = input.lessons.map((t) => t.trim()).filter(Boolean);
+    if (titles.length === 0) throw new Error('Add at least one lesson.');
+    if (DiscipleshipService.getCourses(input.tenantId).some((c) => c.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error('There is already a class with that name.');
+    }
+    const now = new Date().toISOString();
+    const course: DiscipleshipCourse = { id: uid('dcrs'), tenantId: input.tenantId, departmentId: input.departmentId, name, audience: input.audience.trim(), createdBy: input.createdBy, createdAt: now };
+    const lessons: DiscipleshipLesson[] = titles.map((title, i) => ({ id: uid('dles'), tenantId: input.tenantId, courseId: course.id, position: i + 1, title, createdAt: now }));
+    saveDb((draft) => {
+      draft.discipleshipCourses.push(course);
+      draft.discipleshipLessons.push(...lessons);
+    });
+    return course;
+  },
+
+  updateCourse(courseId: string, patch: { name?: string; audience?: string }): void {
+    saveDb((draft) => {
+      const c = draft.discipleshipCourses.find((x) => x.id === courseId);
+      if (!c) return;
+      if (patch.name?.trim()) c.name = patch.name.trim();
+      if (patch.audience !== undefined) c.audience = patch.audience.trim();
+    });
+  },
+
+  addLesson(courseId: string, title: string): DiscipleshipLesson {
+    const course = (dbCache.discipleshipCourses ?? []).find((c) => c.id === courseId);
+    if (!course) throw new Error('Class not found.');
+    if (!title.trim()) throw new Error('Give the lesson a title.');
+    const lesson: DiscipleshipLesson = {
+      id: uid('dles'),
+      tenantId: course.tenantId,
+      courseId,
+      position: DiscipleshipService.getLessons(courseId).length + 1,
+      title: title.trim(),
+      createdAt: new Date().toISOString(),
+    };
+    saveDb((draft) => {
+      draft.discipleshipLessons.push(lesson);
+    });
+    return lesson;
+  },
+
+  renameLesson(lessonId: string, title: string): void {
+    if (!title.trim()) return;
+    saveDb((draft) => {
+      const l = draft.discipleshipLessons.find((x) => x.id === lessonId);
+      if (l) l.title = title.trim();
+    });
+  },
+
+  /** Move a lesson up (-1) or down (+1) in its class. */
+  moveLesson(lessonId: string, dir: -1 | 1): void {
+    const lesson = (dbCache.discipleshipLessons ?? []).find((l) => l.id === lessonId);
+    if (!lesson) return;
+    const list = DiscipleshipService.getLessons(lesson.courseId);
+    const i = list.findIndex((l) => l.id === lessonId);
+    const j = i + dir;
+    if (j < 0 || j >= list.length) return;
+    const other = list[j];
+    saveDb((draft) => {
+      const a = draft.discipleshipLessons.find((x) => x.id === lesson.id);
+      const b = draft.discipleshipLessons.find((x) => x.id === other.id);
+      if (a && b) [a.position, b.position] = [b.position, a.position];
+    });
+  },
+
+  removeLesson(lessonId: string): void {
+    const lesson = (dbCache.discipleshipLessons ?? []).find((l) => l.id === lessonId);
+    if (!lesson) return;
+    saveDb((draft) => {
+      draft.discipleshipLessons = draft.discipleshipLessons.filter((l) => l.id !== lessonId);
+      draft.discipleshipLessons
+        .filter((l) => l.courseId === lesson.courseId)
+        .sort((a, b) => a.position - b.position)
+        .forEach((l, i) => (l.position = i + 1));
+      draft.discipleshipClasses.forEach((c) => {
+        if (c.lessonId === lessonId) c.lessonId = null;
+      });
+    });
+  },
+
+  deleteCourse(courseId: string): void {
+    saveDb((draft) => {
+      draft.discipleshipCourses = draft.discipleshipCourses.filter((c) => c.id !== courseId);
+      draft.discipleshipLessons = draft.discipleshipLessons.filter((l) => l.courseId !== courseId);
+      draft.discipleshipClasses.forEach((c) => {
+        if (c.courseId === courseId) {
+          c.courseId = null;
+          c.lessonId = null;
+        }
+      });
+    });
+  },
+
+  /** Per member: the lessons of each class they attended, and the classes they completed. */
+  courseProgress(tenantId: string): Map<string, { attendedCourses: Set<string>; completedCourses: Set<string>; lessonsByCourse: Map<string, Set<string>> }> {
+    const classes = new Map(DiscipleshipService.getClasses(tenantId).map((c) => [c.id, c]));
+    const out = new Map<string, { attendedCourses: Set<string>; completedCourses: Set<string>; lessonsByCourse: Map<string, Set<string>> }>();
+    for (const a of DiscipleshipService.getAttendance(tenantId)) {
+      if (a.isTeam) continue;
+      const cls = classes.get(a.classId);
+      if (!cls?.courseId) continue;
+      const row = out.get(a.memberId) ?? { attendedCourses: new Set(), completedCourses: new Set(), lessonsByCourse: new Map() };
+      row.attendedCourses.add(cls.courseId);
+      const set = row.lessonsByCourse.get(cls.courseId) ?? new Set<string>();
+      if (cls.lessonId) set.add(cls.lessonId);
+      row.lessonsByCourse.set(cls.courseId, set);
+      out.set(a.memberId, row);
+    }
+    for (const row of out.values()) {
+      for (const [courseId, done] of row.lessonsByCourse) {
+        const lessons = DiscipleshipService.getLessons(courseId);
+        if (lessons.length > 0 && lessons.every((l) => done.has(l.id))) row.completedCourses.add(courseId);
+      }
+    }
+    return out;
   },
 
   deleteClass(classId: string): void {

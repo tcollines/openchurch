@@ -33,6 +33,7 @@ import {
   BookOpen,
   Plus,
   X,
+  Lock,
 } from 'lucide-react';
 import {
   Avatar,
@@ -63,6 +64,8 @@ import {
   FinanceService,
   PlatformService,
   requisitionAsk,
+  FellowshipService,
+  isChurchMoney,
 } from '@/services/churchService';
 import {
   DepartmentCode,
@@ -71,6 +74,7 @@ import {
   RequisitionStatus,
   UserRole,
   WorkflowStatus,
+  FellowshipUnitType,
 } from '@/shared/enums';
 import { formatDate, getWhatsAppLink, ROLE_LABELS } from '@/shared/formatters';
 import { Member } from '@/shared/types';
@@ -154,9 +158,10 @@ const AdminOverviewTab: React.FC = () => {
     return d ? DEPT_SHORT[d.code] ?? d.name : '';
   };
 
-  const collected = txs.filter((t) => t.type === FinanceType.INCOME).reduce((s, t) => s + t.amount, 0);
-  const spent = txs.filter((t) => t.type === FinanceType.EXPENSE).reduce((s, t) => s + t.amount, 0);
-  const spentPct = collected ? Math.round((spent / collected) * 100) : 0;
+  // Church money = partnership + bacenta money Finance confirmed. Tithe and offertory aren't shown here.
+  const pos = FinanceService.partnershipPosition(activeTenantId);
+  const spentPct = pos.churchIn ? Math.round((pos.spent / pos.churchIn) * 100) : 0;
+  void txs;
 
   const attendanceCard = (
     <Card>
@@ -246,16 +251,17 @@ const AdminOverviewTab: React.FC = () => {
   const moneyCard = (
     <Card>
       <div className="flex items-baseline justify-between">
-        <h2 className="oc-h2">Money this month</h2>
+        <h2 className="oc-h2">Money</h2>
         <button type="button" onClick={() => navigate('/admin/finance')} className="text-sm font-semibold text-church-emerald">
           Finance ›
         </button>
       </div>
       <Stats
         items={[
-          { label: 'Collected', value: short(collected), color: '#116B43' },
-          { label: 'Spent', value: short(spent) },
-          { label: 'Net', value: short(collected - spent) },
+          { label: 'Partnership', value: short(pos.partnershipIn), color: '#116B43' },
+          { label: 'Bacentas', value: short(pos.bacentaIn), color: '#116B43' },
+          { label: 'Spent', value: short(pos.spent) },
+          { label: 'Available', value: short(pos.available), color: pos.available < 0 ? '#B42318' : undefined },
         ]}
       />
       <div className="flex flex-col gap-1.5">
@@ -263,7 +269,7 @@ const AdminOverviewTab: React.FC = () => {
           <div className="h-2 rounded bg-church-forest" style={{ width: `${Math.min(100, spentPct)}%` }} />
         </div>
         <span className="text-xs text-church-muted">
-          {spentPct}% of this month’s income spent · {currency}
+          {spentPct}% of church money spent · partnership + bacenta money · {currency}
         </span>
       </div>
     </Card>
@@ -834,69 +840,86 @@ const AdminFinanceOversightTab: React.FC = () => {
   useChurchStoreRefresh();
   const { tenant, activeTenantId } = useAuth();
   const currency = tenant?.currency || 'UGX';
-
-  const services = AttendanceAndMemberService.getServices(activeTenantId);
   const departments = DepartmentService.getDepartments(activeTenantId);
-  const [selectedServiceId, setSelectedServiceId] = useState<string>('ALL');
+  const units = FellowshipService.getUnits(activeTenantId, FellowshipUnitType.BACENTA).concat(
+    FellowshipService.getUnits(activeTenantId, FellowshipUnitType.CAMPUS)
+  );
+  const now = new Date();
+  const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const periods = [
+    { value: ym(now), label: now.toLocaleDateString('en-GB', { month: 'long' }) },
+    { value: ym(new Date(now.getFullYear(), now.getMonth() - 1, 1)), label: new Date(now.getFullYear(), now.getMonth() - 1, 1).toLocaleDateString('en-GB', { month: 'long' }) },
+    { value: String(now.getFullYear()), label: 'This year' },
+    { value: 'ALL', label: 'All time' },
+  ];
+  const [period, setPeriod] = useState<string>('ALL');
+  const inPeriod = (d: string) => period === 'ALL' || d.startsWith(period);
 
-  const txs = FinanceService.getTransactions(activeTenantId, selectedServiceId === 'ALL' ? null : selectedServiceId);
-  const collected = txs.filter((t) => t.type === FinanceType.INCOME).reduce((s, t) => s + t.amount, 0);
-  const spent = txs.filter((t) => t.type === FinanceType.EXPENSE).reduce((s, t) => s + t.amount, 0);
+  // Only church money shows here: partnership, confirmed bacenta money and what was spent.
+  const txs = FinanceService.getTransactions(activeTenantId).filter(
+    (t) => inPeriod(t.transactionDate) && (t.type === FinanceType.EXPENSE || isChurchMoney(t))
+  );
+  const pos = FinanceService.partnershipPosition(activeTenantId);
+  const sum = (f: (t: (typeof txs)[number]) => boolean) => txs.filter(f).reduce((s, t) => s + t.amount, 0);
+  const partIn = sum((t) => t.type === FinanceType.INCOME && t.category === FinanceCategory.PARTNERSHIP);
+  const bacIn = sum((t) => t.type === FinanceType.INCOME && t.category !== FinanceCategory.PARTNERSHIP);
+  const spent = sum((t) => t.type === FinanceType.EXPENSE);
 
-  const iconFor = (c: FinanceCategory): [React.ElementType, TileTone] => {
-    switch (c) {
-      case FinanceCategory.OFFERTORY:
-        return [Coins, 'green'];
-      case FinanceCategory.TITHE:
-        return [HeartHandshake, 'green'];
-      case FinanceCategory.PARTNERSHIP:
-        return [HeartHandshake, 'green'];
-      case FinanceCategory.TELE_REACHOUT_EXPENSE:
-        return [Footprints, 'red'];
-      default:
-        return [Receipt, 'red'];
-    }
-  };
   const catLabel = (c: string) => c.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (x) => x.toUpperCase());
-  const monthName = new Date().toLocaleDateString('en-GB', { month: 'long' });
+  const lead = (tx: (typeof txs)[number]): [React.ElementType, TileTone] =>
+    tx.type === FinanceType.EXPENSE
+      ? [tx.category === FinanceCategory.TELE_REACHOUT_EXPENSE ? Footprints : Receipt, 'red']
+      : tx.category === FinanceCategory.PARTNERSHIP
+        ? [HeartHandshake, 'green']
+        : [Home, 'green'];
 
   return (
     <>
-      <PageHeader title="Finance" subtitle="Money in and out, across the church or one service." />
-      <Chips
-        items={[
-          { value: 'ALL', label: 'All services' },
-          ...services.map((s) => ({ value: s.id, label: `${s.title.replace(/Micro-Church\s/, '')} · ${formatDate(s.serviceDate).replace(/\s\d{4}$/, '')}` })),
-        ]}
-        value={selectedServiceId}
-        onChange={setSelectedServiceId}
-      />
+      <PageHeader title="Finance" subtitle="Church money — partnership and bacenta money — and what was spent." />
+      <Chips items={periods} value={period} onChange={setPeriod} />
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 lg:gap-5 items-start">
         <div className="lg:col-span-2 lg:order-last">
-          <DarkCard eyebrow={`${selectedServiceId === 'ALL' ? monthName : 'This service'} · ${currency}`} title={`${num(collected - spent)} net balance`}>
+          <DarkCard eyebrow={`Church money · ${periods.find((p) => p.value === period)?.label} · ${currency}`} title={`${num(pos.available)} available to spend`}>
             <DarkStats
               items={[
-                { label: 'Collected', value: num(collected), accent: true },
-                { label: 'Spent', value: num(spent) },
+                { label: 'Partnership in', value: num(partIn), accent: true },
+                { label: 'Bacenta money in', value: num(bacIn), accent: true },
               ]}
             />
+            <div className="rounded-[14px] bg-white/[0.07] px-3 [&>div]:border-t-0">
+              <DarkRow icon={Receipt} title="Spent" sub="Requisitions & reachouts" value={num(spent)} />
+            </div>
+            {pos.bacentaPending > 0 && (
+              <span className="text-[13px] leading-snug text-church-mist">
+                {num(pos.bacentaPending)} of bacenta money is waiting for Finance to confirm receipt.
+              </span>
+            )}
+            <span className="text-[13px] leading-snug text-church-mist">
+              Only partnership and bacenta money are church money. Tithe and offertory are service totals and aren’t shown here.
+            </span>
           </DarkCard>
         </div>
         <div className="lg:col-span-3">
           {txs.length === 0 ? (
-            <EmptyState icon={Receipt} title="No money recorded" />
+            <EmptyState icon={Receipt} title="No church money recorded" sub="Partnership, confirmed bacenta money and expenses appear here." />
           ) : (
             <ListCard title="Transactions" aside={currency}>
               {txs.map((tx) => {
-                const [I, tone] = iconFor(tx.category);
+                const [I, tone] = lead(tx);
                 const income = tx.type === FinanceType.INCOME;
                 const dept = departments.find((d) => d.id === tx.departmentId);
+                const unit = units.find((u) => u.id === tx.fellowshipUnitId);
+                const what = income
+                  ? tx.category === FinanceCategory.PARTNERSHIP
+                    ? 'Partnership'
+                    : 'Bacenta money · received by Finance'
+                  : `${dept ? DEPT_SHORT[dept.code] ?? dept.name : catLabel(tx.category)} · from church money`;
                 return (
                   <Row
                     key={tx.id}
                     lead={<Tile icon={I} tone={tone} />}
-                    title={tx.description || catLabel(tx.category)}
-                    sub={`${dept ? DEPT_SHORT[dept.code] : catLabel(tx.category)} · ${tx.paymentMethod} · ${formatDate(tx.transactionDate).replace(/\s\d{4}$/, '')}`}
+                    title={unit?.name ?? (tx.description || catLabel(tx.category))}
+                    sub={`${what} · ${formatDate(tx.transactionDate).replace(/\s\d{4}$/, '')}`}
                     trail={
                       <span className={`oc-num text-[15px] whitespace-nowrap ${income ? 'text-church-pos' : 'text-church-neg'}`}>
                         {income ? '+' : '−'}

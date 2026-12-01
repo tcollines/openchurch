@@ -1056,6 +1056,9 @@ app.get('/api/bootstrap', requireTenantAuth, async (req: TenantRequest, res) => 
       discipleshipEnrollments,
       discipleshipAttendance,
       discipleshipSettings,
+      discipleshipCourses,
+      discipleshipLessons,
+      firstTimerFollowups,
     ] = await Promise.all([
       isPlatform
         ? prisma.tenant.findMany({ orderBy: { name: 'asc' } })
@@ -1104,6 +1107,9 @@ app.get('/api/bootstrap', requireTenantAuth, async (req: TenantRequest, res) => 
       prisma.discipleshipEnrollment.findMany({ where: tenantFilter }),
       prisma.discipleshipAttendance.findMany({ where: tenantFilter }),
       prisma.discipleshipSettings.findMany({ where: tenantFilter }),
+      prisma.discipleshipCourse.findMany({ where: tenantFilter, orderBy: { createdAt: 'asc' } }),
+      prisma.discipleshipLesson.findMany({ where: tenantFilter, orderBy: [{ courseId: 'asc' }, { position: 'asc' }] }),
+      prisma.firstTimerFollowup.findMany({ where: tenantFilter }),
     ]);
 
     const requisitions = requisitionsRaw.map((r) => ({
@@ -1149,6 +1155,9 @@ app.get('/api/bootstrap', requireTenantAuth, async (req: TenantRequest, res) => 
       discipleshipEnrollments,
       discipleshipAttendance,
       discipleshipSettings,
+      discipleshipCourses,
+      discipleshipLessons,
+      firstTimerFollowups,
     });
   } catch (err: unknown) {
     res.status(500).json({
@@ -1721,6 +1730,9 @@ app.post('/api/admin/reset-church-data', requireTenantAuth, async (req: TenantRe
       await tx.discipleshipEnrollment.deleteMany({ where: { tenantId } });
       await tx.discipleshipClass.deleteMany({ where: { tenantId } });
       await tx.discipleshipSettings.deleteMany({ where: { tenantId } });
+      await tx.discipleshipLesson.deleteMany({ where: { tenantId } });
+      await tx.discipleshipCourse.deleteMany({ where: { tenantId } });
+      await tx.firstTimerFollowup.deleteMany({ where: { tenantId } });
 
       await tx.requisitionAccountability.deleteMany({ where: { tenantId } });
       await tx.soulFollowupWeek.deleteMany({ where: { tenantId } });
@@ -2626,6 +2638,28 @@ app.post('/api/finance/expenses', requireTenantAuth, async (req: TenantRequest, 
   const cleanDeptId = asClientUuid(departmentId) || null;
   const cleanReqId = asClientUuid(requisitionId) || null;
 
+  // The church spends partnership and confirmed bacenta money only — tithe and offertory are never spent.
+  const [partIn, unitIn, spentSoFar] = await Promise.all([
+    prisma.financeTransaction.aggregate({ where: { tenantId, type: 'INCOME', category: 'PARTNERSHIP' }, _sum: { amount: true } }),
+    prisma.financeTransaction.aggregate({
+      where: { tenantId, type: 'INCOME', sourceScope: { in: ['BACENTA_MEETING', 'CAMPUS_MEETING'] }, receiptStatus: 'RECEIVED' },
+      _sum: { amount: true },
+    }),
+    prisma.financeTransaction.aggregate({ where: { tenantId, type: 'EXPENSE' }, _sum: { amount: true } }),
+  ]);
+  const available = Number(partIn._sum.amount || 0) + Number(unitIn._sum.amount || 0) - Number(spentSoFar._sum.amount || 0);
+  if (!(Number(amount) > 0)) {
+    res.status(400).json({ error: 'Amount must be more than zero' });
+    return;
+  }
+  if (Number(amount) > available) {
+    res.status(409).json({
+      error: `Not enough partnership. Only ${Math.max(0, available).toLocaleString('en-US')} of church money (partnership + bacenta money) is left — tithe and offertory are never spent.`,
+      available,
+    });
+    return;
+  }
+
   const tx = await prisma.$transaction(async (db) => {
     const created = await db.financeTransaction.create({
       data: {
@@ -3487,6 +3521,9 @@ const SYNC_MODELS: Record<string, Prisma.ModelName> = {
   discipleshipEnrollments: 'DiscipleshipEnrollment',
   discipleshipAttendance: 'DiscipleshipAttendance',
   discipleshipSettings: 'DiscipleshipSettings',
+  discipleshipCourses: 'DiscipleshipCourse',
+  discipleshipLessons: 'DiscipleshipLesson',
+  firstTimerFollowups: 'FirstTimerFollowup',
 };
 
 type SyncOp = { entity: string; op: 'upsert' | 'delete'; id: string; record?: Record<string, unknown> };
@@ -3528,7 +3565,7 @@ const toColumns = (model: string, record: Record<string, unknown>) => {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function applySyncOp(db: TxClient, tenantId: string, op: SyncOp): Promise<void> {
+async function applySyncOp(db: TxClient, tenantId: string, op: SyncOp, role = ''): Promise<void> {
   const model = SYNC_MODELS[op.entity];
   if (!model) throw Object.assign(new Error(`Unknown record type: ${op.entity}`), { permanent: true });
   if (!UUID_RE.test(op.id)) throw Object.assign(new Error(`Record id ${op.id} is not a UUID`), { permanent: true });
@@ -3561,6 +3598,23 @@ async function applySyncOp(db: TxClient, tenantId: string, op: SyncOp): Promise<
   }
   const data = toColumns(model, rec);
   delete data.id;
+  // Bacenta/Campus money only counts once Finance confirms they received it. Leaders can't confirm their own.
+  if (model === 'FinanceTransaction' && ['BACENTA_MEETING', 'CAMPUS_MEETING'].includes(String(rec.sourceScope))) {
+    const canConfirm = ['FINANCE_HOD', 'FINANCE_OFFICER', 'ADMIN', 'PLATFORM_ADMIN'].includes(role);
+    if (!canConfirm) {
+      if (existing) {
+        data.receiptStatus = existing.receiptStatus;
+        data.confirmedBy = existing.confirmedBy ?? null;
+        data.confirmedAt = existing.confirmedAt ?? null;
+        data.isVerified = existing.isVerified;
+      } else {
+        data.receiptStatus = 'PENDING';
+        data.confirmedBy = null;
+        data.confirmedAt = null;
+        data.isVerified = false;
+      }
+    }
+  }
   // A Bacenta/Campus can arrive before its leader's login exists on the server (the login is created
   // separately). Save the unit without the link for now; the login request links it when it lands.
   let leaderId: string | null = null;
@@ -3614,7 +3668,7 @@ app.post('/api/sync', requireTenantAuth, async (req: TenantRequest, res) => {
       continue;
     }
     try {
-      await prisma.$transaction((db) => applySyncOp(db, tenantId, op));
+      await prisma.$transaction((db) => applySyncOp(db, tenantId, op, req.userRole || ''));
       results.push({ ok: true });
     } catch (err) {
       const code = (err as { code?: string }).code || '';
