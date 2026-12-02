@@ -1566,6 +1566,32 @@ export const isChurchMoney = (tx: FinanceTransaction): boolean =>
     ((tx.sourceScope === FinanceScope.BACENTA_MEETING || tx.sourceScope === FinanceScope.CAMPUS_MEETING) &&
       (tx.receiptStatus ?? 'RECEIVED') === 'RECEIVED'));
 
+/** Expenses in a list, each with its accountability status and department. */
+function expenseRows(list: FinanceTransaction[]) {
+  return list
+    .filter((tx) => tx.type === FinanceType.EXPENSE)
+    .sort((a, b) => a.transactionDate.localeCompare(b.transactionDate))
+    .map((tx) => {
+      let status: { label: string; kind: 'ok' | 'warn' | 'bad' | 'neutral' } = { label: 'Recorded', kind: 'neutral' };
+      if (tx.requisitionId) {
+        const acc = (dbCache.requisitionAccountabilities ?? []).find((a) => a.requisitionId === tx.requisitionId);
+        status = !acc
+          ? { label: 'Awaiting accountability', kind: 'warn' }
+          : acc.status === 'ACCEPTED'
+            ? { label: 'Accounted', kind: 'ok' }
+            : acc.status === 'QUERIED'
+              ? { label: 'Queried', kind: 'bad' }
+              : { label: 'To check', kind: 'warn' };
+      } else if (tx.category === FinanceCategory.TELE_REACHOUT_EXPENSE) {
+        status = { label: 'Reachout', kind: 'neutral' };
+      }
+      const dept = tx.departmentId ? dbCache.departments.find((x) => x.id === tx.departmentId) : null;
+      const DEPT_LABEL: Record<string, string> = { FINANCE: 'Finance', BACENTA: 'Bacentas', AIRPORT_STARS: 'Ushers & Airport Stars', TELE_PASTORING: 'Tele Pastoring', CHILDRENS_CHURCH: 'Children’s Church', CAMPUSES: 'Campuses', DISCIPLESHIP: 'Discipleship', ADMIN: 'Administration' };
+      const deptLabel = dept ? (dept.code && dept.code !== 'CUSTOM' ? DEPT_LABEL[dept.code] ?? dept.name : dept.name) : '';
+      return { tx, status, department: deptLabel };
+    });
+}
+
 export const FinanceService = {
   getPartners(tenantId: string): Partner[] {
     return dbCache.partners
@@ -1816,28 +1842,7 @@ export const FinanceService = {
         row.count += 1;
         partnerRows.set(key, row);
       });
-    const expenses = inRange
-      .filter((tx) => tx.type === FinanceType.EXPENSE)
-      .sort((a, b) => a.transactionDate.localeCompare(b.transactionDate))
-      .map((tx) => {
-        let status: { label: string; kind: 'ok' | 'warn' | 'bad' | 'neutral' } = { label: 'Recorded', kind: 'neutral' };
-        if (tx.requisitionId) {
-          const acc = (dbCache.requisitionAccountabilities ?? []).find((a) => a.requisitionId === tx.requisitionId);
-          status = !acc
-            ? { label: 'Awaiting accountability', kind: 'warn' }
-            : acc.status === 'ACCEPTED'
-              ? { label: 'Accounted', kind: 'ok' }
-              : acc.status === 'QUERIED'
-                ? { label: 'Queried', kind: 'bad' }
-                : { label: 'To check', kind: 'warn' };
-        } else if (tx.category === FinanceCategory.TELE_REACHOUT_EXPENSE) {
-          status = { label: 'Reachout', kind: 'neutral' };
-        }
-        const dept = tx.departmentId ? dbCache.departments.find((x) => x.id === tx.departmentId) : null;
-        const DEPT_LABEL: Record<string, string> = { FINANCE: 'Finance', BACENTA: 'Bacentas', AIRPORT_STARS: 'Ushers & Airport Stars', TELE_PASTORING: 'Tele Pastoring', CHILDRENS_CHURCH: 'Children’s Church', CAMPUSES: 'Campuses', DISCIPLESHIP: 'Discipleship', ADMIN: 'Administration' };
-        const deptLabel = dept ? (dept.code && dept.code !== 'CUSTOM' ? DEPT_LABEL[dept.code] ?? dept.name : dept.name) : '';
-        return { tx, status, department: deptLabel };
-      });
+    const expenses = expenseRows(inRange);
     const period = partnershipPositionOf(tenantId, from, to);
     const unitRows = new Map<string, { unitId: string; name: string; amount: number; count: number }>();
     inRange
@@ -1866,6 +1871,60 @@ export const FinanceService = {
       balance: period.churchIn - period.spent,
       availableNow: partnershipPositionOf(tenantId).available,
     };
+  },
+
+  /**
+   * Administration · income & expenditure: partnership, department contributions and confirmed bacenta money in,
+   * and every expense out, between two dates. Tithe and offertory are left out.
+   */
+  buildIncomeExpenditure(tenantId: string, from: string, to: string) {
+    const inRange = dbCache.financeTransactions.filter(
+      (tx) => tx.tenantId === tenantId && tx.transactionDate >= from && tx.transactionDate <= to
+    );
+    const amt = (tx: FinanceTransaction) => Number(tx.amount || 0);
+    const partners = FinanceService.buildCategoryReport(tenantId, 'PARTNERSHIP', from, to).partners;
+    const partnershipIn = partners.reduce((t, p) => t + p.amount, 0);
+
+    const DEPT_LABEL: Record<string, string> = { FINANCE: 'Finance', BACENTA: 'Bacentas', AIRPORT_STARS: 'Ushers & Airport Stars', TELE_PASTORING: 'Tele Pastoring', CHILDRENS_CHURCH: 'Children’s Church', CAMPUSES: 'Campuses', DISCIPLESHIP: 'Discipleship', ADMIN: 'Administration' };
+    const deptRows = new Map<string, { key: string; code: string; name: string; amount: number; count: number }>();
+    inRange
+      .filter((tx) => tx.type === FinanceType.INCOME && tx.category === FinanceCategory.DEPT_CONTRIBUTION)
+      .forEach((tx) => {
+        const dept = tx.departmentId ? dbCache.departments.find((d) => d.id === tx.departmentId) : null;
+        const key = tx.departmentId || 'none';
+        const name = dept ? (dept.code && dept.code !== 'CUSTOM' ? DEPT_LABEL[dept.code] ?? dept.name : dept.name) : 'Department';
+        const row = deptRows.get(key) ?? { key, code: dept?.code ?? '', name, amount: 0, count: 0 };
+        row.amount += amt(tx);
+        row.count += 1;
+        deptRows.set(key, row);
+      });
+    const departments = [...deptRows.values()].sort((a, b) => b.amount - a.amount);
+    const deptIn = departments.reduce((t, d) => t + d.amount, 0);
+
+    const unitRows = new Map<string, { key: string; name: string; lastDate: string; amount: number; count: number }>();
+    inRange
+      .filter(
+        (tx) =>
+          tx.type === FinanceType.INCOME &&
+          (tx.sourceScope === FinanceScope.BACENTA_MEETING || tx.sourceScope === FinanceScope.CAMPUS_MEETING) &&
+          (tx.receiptStatus ?? 'RECEIVED') === 'RECEIVED'
+      )
+      .forEach((tx) => {
+        const key = tx.fellowshipUnitId || tx.id;
+        const unit = dbCache.fellowshipUnits.find((u) => u.id === tx.fellowshipUnitId);
+        const row = unitRows.get(key) ?? { key, name: unit?.name ?? tx.description, lastDate: tx.transactionDate, amount: 0, count: 0 };
+        row.amount += amt(tx);
+        row.count += 1;
+        if (tx.transactionDate > row.lastDate) row.lastDate = tx.transactionDate;
+        unitRows.set(key, row);
+      });
+    const units = [...unitRows.values()].sort((a, b) => b.amount - a.amount);
+    const bacentaIn = units.reduce((t, u) => t + u.amount, 0);
+
+    const expenses = expenseRows(inRange);
+    const spent = expenses.reduce((t, e) => t + amt(e.tx), 0);
+    const income = partnershipIn + deptIn + bacentaIn;
+    return { from, to, partners, partnershipIn, departments, deptIn, units, bacentaIn, income, expenses, spent, balance: income - spent };
   },
 
   /**

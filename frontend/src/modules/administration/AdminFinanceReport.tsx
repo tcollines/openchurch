@@ -1,20 +1,21 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { CalendarDays, ChevronLeft, Download, FileText, Filter, Send } from 'lucide-react';
+import { Baby, BookOpen, CalendarDays, ChevronLeft, Download, FileText, Filter, GraduationCap, HeartPulse, Home, Plane, Send, Users, Wallet } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useChurchStoreRefresh } from '@/hooks/useChurchStoreRefresh';
 import { FinanceService, readStore } from '@/services/churchService';
 import { UserRole } from '@/shared/enums';
 import { DateInput, MobileSheet, SelectInput } from '@/components/ui/FormControls';
-import { Avatar, Badge, Card, Segment } from '@/components/ui/kit';
+import { Avatar, Badge, Card, Chips, Segment } from '@/components/ui/kit';
 
 /* Administration · financial report — pick Partnership, Tithe or Offertory, then a week, month or custom dates.
    Partnership is church money (by partner). Tithe and offertory are one total per service and are never spent. */
 
-export type MoneyType = 'PARTNERSHIP' | 'TITHE' | 'OFFERTORY';
+export type MoneyType = 'IE' | 'PARTNERSHIP' | 'TITHE' | 'OFFERTORY';
 export type PeriodKind = 'WEEKLY' | 'MONTHLY' | 'CUSTOM';
 
 const TYPES: { value: MoneyType; label: string; title: string; sub: string }[] = [
+  { value: 'IE', label: 'Income & expenditure', title: 'Income & expenditure', sub: 'Partnership, department contributions, bacentas · and expenses' },
   { value: 'PARTNERSHIP', label: 'Partnership', title: 'Partnership report', sub: 'By partner · pledges and one-time offerings' },
   { value: 'TITHE', label: 'Tithe', title: 'Tithe report', sub: 'One total per service' },
   { value: 'OFFERTORY', label: 'Offertory', title: 'Offertory report', sub: 'One total per service' },
@@ -92,7 +93,7 @@ export const AdminReportOptions: React.FC<{
 }> = ({ initial, cta = 'Generate report', onGenerate }) => {
   const months = useMemo(monthOptions, []);
   const weeks = useMemo(weekOptions, []);
-  const [type, setType] = useState<MoneyType>(initial?.type ?? 'PARTNERSHIP');
+  const [type, setType] = useState<MoneyType>(initial?.type ?? 'IE');
   const [period, setPeriod] = useState<PeriodKind>(initial?.period ?? 'MONTHLY');
   const [at, setAt] = useState(initial?.at || (initial?.period === 'WEEKLY' ? weeks[0].value : months[0].value));
   const today = iso(new Date());
@@ -235,6 +236,117 @@ ${main}${extra}
 <script>window.onload=function(){setTimeout(function(){window.print()},300)}</script></body></html>`;
 };
 
+type Ie = ReturnType<typeof FinanceService.buildIncomeExpenditure>;
+const DEPT_ICON: Record<string, [React.ElementType, string]> = {
+  BACENTA: [Home, 'bg-[#E3F1D4] text-[#2F5D10]'],
+  FINANCE: [Wallet, 'bg-[#FCEFD9] text-[#7A4300]'],
+  CAMPUSES: [GraduationCap, 'bg-[#E4E6F7] text-[#33397F]'],
+  CHILDRENS_CHURCH: [Baby, 'bg-[#F7DEDF] text-[#8A2B33]'],
+  AIRPORT_STARS: [Plane, 'bg-[#DDEBF7] text-[#1D4E7A]'],
+  TELE_PASTORING: [HeartPulse, 'bg-[#ECE3F6] text-[#55307F]'],
+  DISCIPLESHIP: [BookOpen, 'bg-[#ECE3F6] text-[#55307F]'],
+};
+const IeRow: React.FC<{ lead: React.ReactNode; title: string; sub: React.ReactNode; amount: string; neg?: boolean }> = ({ lead, title, sub, amount, neg }) => (
+  <div className="flex items-center gap-2.5 py-2.5 border-t border-church-line">
+    {lead}
+    <span className="flex-1 min-w-0 flex flex-col gap-0.5">
+      <span className="text-sm font-semibold">{title}</span>
+      <span className="oc-sub text-xs flex items-center gap-1.5 flex-wrap">{sub}</span>
+    </span>
+    <span className={`font-display font-bold text-sm tabular-nums whitespace-nowrap ${neg ? 'text-church-neg' : ''}`}>{amount}</span>
+  </div>
+);
+const SmallTile: React.FC<{ icon: React.ElementType; cls: string }> = ({ icon: I, cls }) => (
+  <span className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${cls}`}>
+    <I className="w-[18px] h-[18px]" />
+  </span>
+);
+
+const IeBody: React.FC<{ ie: Ie; currency: string }> = ({ ie, currency }) => (
+  <>
+    <div>
+      <Sec title="Income · partnership" aside={n(ie.partnershipIn)} />
+      {ie.partners.length === 0 && <p className="oc-sub py-2.5 border-t border-church-line">No partnership received in this period.</p>}
+      {ie.partners.map((p) => (
+        <IeRow key={p.key} lead={<Avatar name={p.name} size={32} />} title={p.name} sub={`${p.oneTime ? 'One-time' : 'Pledge'} · ${fmtDay(p.lastDate)}${p.count > 1 ? ` · ${p.count} gifts` : ''}`} amount={n(p.amount)} />
+      ))}
+    </div>
+    <div>
+      <Sec title="Income · department contributions" aside={n(ie.deptIn)} />
+      {ie.departments.length === 0 && <p className="oc-sub py-2.5 border-t border-church-line">No department contributions in this period.</p>}
+      {ie.departments.map((d) => {
+        const [I, cls] = DEPT_ICON[d.code] ?? [Users, 'bg-[#F2F3EF] text-church-text'];
+        return <IeRow key={d.key} lead={<SmallTile icon={I} cls={cls} />} title={d.name} sub={`Team contributions${d.count > 1 ? ` · ${d.count} gifts` : ''}`} amount={n(d.amount)} />;
+      })}
+    </div>
+    <div>
+      <Sec title="Income · bacentas" aside={n(ie.bacentaIn)} />
+      {ie.units.length === 0 && <p className="oc-sub py-2.5 border-t border-church-line">No bacenta money confirmed in this period.</p>}
+      {ie.units.map((u) => (
+        <IeRow key={u.key} lead={<SmallTile icon={Home} cls="bg-[#E3F1D4] text-[#2F5D10]" />} title={u.name} sub={`Confirmed by Finance · ${fmtDay(u.lastDate)}${u.count > 1 ? ` · ${u.count} remittances` : ''}`} amount={n(u.amount)} />
+      ))}
+      <Line l="Total income" r={n(ie.income)} strong tone="text-church-pos" />
+    </div>
+    <div>
+      <Sec title="Expenses" aside={n(ie.spent)} />
+      {ie.expenses.length === 0 && <p className="oc-sub py-2.5 border-t border-church-line">No expenses in this period.</p>}
+      {ie.expenses.map((e) => (
+        <IeRow
+          key={e.tx.id}
+          lead={null}
+          title={e.tx.description}
+          sub={
+            <>
+              <span>
+                {e.department ? `${e.department} · ` : ''}
+                {fmtDay(e.tx.transactionDate)}
+              </span>
+              <Badge kind={e.status.kind}>{e.status.label}</Badge>
+            </>
+          }
+          amount={`−${n(e.tx.amount)}`}
+          neg
+        />
+      ))}
+      <Line l="Total expenses" r={n(ie.spent)} strong tone="text-church-neg" />
+    </div>
+    <div className="flex justify-between items-baseline gap-3 px-4 py-3.5 rounded-2xl bg-[#F1F9E6]">
+      <span className="text-[15px] font-bold">Income − expenses</span>
+      <span className={`font-display text-xl font-bold tabular-nums ${ie.balance < 0 ? 'text-church-neg' : 'text-church-pos'}`}>
+        {ie.balance < 0 ? '−' : ''}
+        {n(Math.abs(ie.balance))}
+      </span>
+    </div>
+    <span className="text-[13px] leading-snug text-church-muted">Tithe and offertory aren’t included — pick them on their own above. Figures in {currency}.</span>
+  </>
+);
+
+const printIeHtml = (ie: Ie, p: PeriodKind, church: string, preparedBy: string, reviewer: string, currency: string) => {
+  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string);
+  const row = (l: string, rr: string, cls = '') => `<tr class="${cls}"><td>${esc(l)}</td><td class="n">${rr}</td></tr>`;
+  const sec = (h: string, rows: string, empty: string, tot?: [string, number]) =>
+    `<h3>${esc(h)}</h3><table>${rows || row(empty, '0')}${tot ? row(tot[0], n(tot[1]), 'tot') : ''}</table>`;
+  const label = new Date(`${ie.from}T00:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Income &amp; expenditure · ${esc(p === 'MONTHLY' ? label : `${fmtDay(ie.from)} – ${fmtDay(ie.to, true)}`)}</title>
+<style>body{font:14px/1.45 system-ui,sans-serif;color:#18231C;margin:32px;max-width:720px}h1{font-size:22px;margin:0}h3{font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:#5D665F;margin:22px 0 6px}
+table{width:100%;border-collapse:collapse}td{padding:7px 0;border-top:1px solid #E6E8E3}td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}tr.tot td{font-weight:700}
+.sum{display:flex;flex-wrap:wrap;gap:16px 24px;margin:16px 0;padding:14px 16px;border-radius:12px;background:#12251A;color:#fff}.sum div{flex:1;min-width:120px}.sum b{display:block;font-size:20px;color:#C9F08A}.sum span{font-size:12px;color:#A9B8AC}
+.bal{display:flex;justify-content:space-between;margin-top:16px;padding:12px 14px;border-radius:12px;background:#F1F9E6;font-weight:700}
+.sig{display:flex;gap:24px;margin-top:36px}.sig div{flex:1;border-top:1px solid #999;padding-top:6px;font-size:12px}.muted{color:#5D665F;font-size:12px}</style></head>
+<body><h1>Income &amp; expenditure</h1><div class="muted">${esc(church)} · ${periodBadge(p)} · ${esc(fmtDay(ie.from, true))} – ${esc(fmtDay(ie.to, true))} · ${currency}</div>
+<div class="sum"><div><span>Income</span><b>${n(ie.income)}</b></div><div><span>Expenses</span><b style="color:#fff">${n(ie.spent)}</b></div><div><span>Balance</span><b>${n(ie.balance)}</b></div></div>
+${sec('Income · partnership', ie.partners.map((x) => row(`${x.name} · ${x.oneTime ? 'One-time' : 'Pledge'}`, n(x.amount))).join(''), 'No partnership received', ['Total partnership', ie.partnershipIn])}
+${sec('Income · department contributions', ie.departments.map((d) => row(d.name, n(d.amount))).join(''), 'No department contributions', ['Total department contributions', ie.deptIn])}
+${sec('Income · bacentas', ie.units.map((u) => row(u.name, n(u.amount))).join(''), 'No bacenta money confirmed', ['Total bacentas', ie.bacentaIn])}
+<table>${row('Total income', n(ie.income), 'tot')}</table>
+${sec('Expenses', ie.expenses.map((e) => row(`${fmtDay(e.tx.transactionDate)} · ${e.tx.description}${e.department ? ` · ${e.department}` : ''} [${e.status.label}]`, `−${n(e.tx.amount)}`)).join(''), 'No expenses', ['Total expenses', ie.spent])}
+<div class="bal"><span>Income − expenses</span><span>${n(ie.balance)}</span></div>
+<p class="muted">Tithe and offertory aren’t included.</p>
+<div class="sig"><div>Prepared by<br><b>${esc(preparedBy)} · Finance</b></div><div>Reviewed by<br><b>${esc(reviewer)} · Administration</b></div></div>
+<p class="muted">Generated ${new Date().toLocaleString('en-GB')} · Open Church</p>
+<script>window.onload=function(){setTimeout(function(){window.print()},300)}</script></body></html>`;
+};
+
 export const AdminFinanceReportView: React.FC = () => {
   useChurchStoreRefresh();
   const navigate = useNavigate();
@@ -242,7 +354,7 @@ export const AdminFinanceReportView: React.FC = () => {
   const { tenant, activeTenantId } = useAuth();
   const currency = tenant?.currency || 'UGX';
   const rawType = params.get('type');
-  const type: MoneyType = rawType === 'TITHE' || rawType === 'OFFERTORY' ? rawType : 'PARTNERSHIP';
+  const type: MoneyType = rawType === 'TITHE' || rawType === 'OFFERTORY' || rawType === 'PARTNERSHIP' ? rawType : 'IE';
   const rawPeriod = params.get('period');
   const period: PeriodKind = rawPeriod === 'WEEKLY' || rawPeriod === 'CUSTOM' ? rawPeriod : 'MONTHLY';
   const at = params.get('at') || iso(new Date());
@@ -252,7 +364,8 @@ export const AdminFinanceReportView: React.FC = () => {
   const [changeOpen, setChangeOpen] = useState(false);
   const [note, setNote] = useState('');
 
-  const r = FinanceService.buildCategoryReport(activeTenantId, type, range.from, range.to);
+  const r = FinanceService.buildCategoryReport(activeTenantId, type === 'IE' ? 'PARTNERSHIP' : type, range.from, range.to);
+  const ie = type === 'IE' ? FinanceService.buildIncomeExpenditure(activeTenantId, range.from, range.to) : null;
   const info = typeInfo(type);
   const db = readStore();
   const church = tenant?.name || 'Our church';
@@ -271,11 +384,24 @@ export const AdminFinanceReportView: React.FC = () => {
       return;
     }
     w.document.open();
-    w.document.write(printHtml(r, period, church, preparedBy, reviewer, currency));
+    w.document.write(ie ? printIeHtml(ie, period, church, preparedBy, reviewer, currency) : printHtml(r, period, church, preparedBy, reviewer, currency));
     w.document.close();
   };
   const { lines, total } = reportLines(r, currency);
-  const summary = [`${church} · ${info.title}`, `${periodText(r, period)} · ${currency}`, ...lines.map(([l, v]) => `${l}: ${v}`), `${total}: ${n(r.total)}`].join('\n');
+  const summary = (
+    ie
+      ? [
+          `${church} · Income & expenditure`,
+          `${periodText(r, period)} · ${currency}`,
+          `Partnership: ${n(ie.partnershipIn)}`,
+          `Department contributions: ${n(ie.deptIn)}`,
+          `Bacentas: ${n(ie.bacentaIn)}`,
+          `Total income: ${n(ie.income)}`,
+          `Expenses: ${n(ie.spent)}`,
+          `Income − expenses: ${n(ie.balance)}`,
+        ]
+      : [`${church} · ${info.title}`, `${periodText(r, period)} · ${currency}`, ...lines.map(([l, v]) => `${l}: ${v}`), `${total}: ${n(r.total)}`]
+  ).join('\n');
   const share = async () => {
     const nav = navigator as Navigator & { share?: (d: { title: string; text: string }) => Promise<void> };
     if (nav.share) {
@@ -289,8 +415,13 @@ export const AdminFinanceReportView: React.FC = () => {
     window.open(`https://wa.me/?text=${encodeURIComponent(summary)}`, '_blank');
   };
 
-  const cells: [string, string, boolean][] =
-    type === 'PARTNERSHIP'
+  const cells: [string, string, boolean][] = ie
+    ? [
+        ['Income', n(ie.income), true],
+        ['Expenses', n(ie.spent), false],
+        ['Balance', n(ie.balance), true],
+      ]
+    : type === 'PARTNERSHIP'
       ? [
           ['Received', n(r.total), true],
           ['Partners', String(r.partners.length), false],
@@ -326,7 +457,7 @@ export const AdminFinanceReportView: React.FC = () => {
       </div>
       <section className="bg-church-forest text-[#EEF5E9] rounded-[20px] p-4 flex flex-col gap-2.5">
         <span className="text-[13px] font-semibold text-church-lime">
-          {type === 'PARTNERSHIP' ? 'Partnership · church money' : `${info.label} · service totals`} · {currency}
+          {type === 'IE' ? 'Income & expenditure' : type === 'PARTNERSHIP' ? 'Partnership · church money' : `${info.label} · service totals`} · {currency}
         </span>
         <div className="grid grid-cols-3 gap-2">
           {cells.map(([l, v, a]) => (
@@ -338,7 +469,9 @@ export const AdminFinanceReportView: React.FC = () => {
         </div>
       </section>
 
-      {type === 'PARTNERSHIP' ? (
+      {ie ? (
+        <IeBody ie={ie} currency={currency} />
+      ) : type === 'PARTNERSHIP' ? (
         <>
           <div>
             <Sec title="Received · by partner" aside={currency} />
@@ -449,7 +582,7 @@ export const AdminFinanceReportView: React.FC = () => {
       {note && <Card className="!py-3 text-sm font-semibold text-church-neg">{note}</Card>}
       <div className="flex flex-col lg:flex-row gap-4 lg:gap-5 items-stretch lg:items-start">
         <div className="flex-[3] min-w-0 flex flex-col gap-4">
-          <Segment options={TYPES.map((t) => ({ value: t.value, label: t.label }))} value={type} onChange={(v) => go({ ...query, type: v as MoneyType })} />
+          <Chips items={TYPES.map((t) => ({ value: t.value, label: t.label }))} value={type} onChange={(v) => go({ ...query, type: v as MoneyType })} />
           {report}
           <div className="grid grid-cols-2 gap-2.5 lg:hidden">
             <button type="button" onClick={download} className="oc-btn-primary !h-14">

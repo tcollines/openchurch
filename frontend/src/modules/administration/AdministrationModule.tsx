@@ -886,7 +886,7 @@ const AdminFinanceOversightTab: React.FC = () => {
         actions={
           <button
             type="button"
-            onClick={() => navigate(adminReportPath({ type: 'PARTNERSHIP', period: 'MONTHLY', at: thisMonth }))}
+            onClick={() => navigate(adminReportPath({ type: 'IE', period: 'MONTHLY', at: thisMonth }))}
             className="hidden lg:inline-flex oc-btn-dark"
           >
             <FileText className="w-[18px] h-[18px] text-church-lime" /> Financial report
@@ -923,7 +923,7 @@ const AdminFinanceOversightTab: React.FC = () => {
             <Tile icon={FileText} tone="green" />
             <span className="flex-1 min-w-0 flex flex-col">
               <span className="text-[15px] font-semibold">Financial report</span>
-              <span className="oc-sub">Partnership, tithe or offertory · weekly or monthly</span>
+              <span className="oc-sub">Income &amp; expenditure, partnership, tithe or offertory</span>
             </span>
             <ChevronRight className="w-[18px] h-[18px] text-church-muted" />
           </button>
