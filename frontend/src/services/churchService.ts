@@ -788,6 +788,47 @@ export const PlatformService = {
     return newUser;
   },
 
+  /**
+   * Make a login and wait for the server to confirm it (it also emails the invite).
+   * Used when other records point at the new login, so they never reach the server before it.
+   */
+  async createUserConfirmed(input: {
+    tenantId: string;
+    fullName: string;
+    email: string;
+    phoneNumber: string;
+    role: UserRole;
+    departmentId: string | null;
+    fellowshipUnitId?: string | null;
+  }): Promise<User> {
+    const id = uid('u');
+    let res: { user: User };
+    try {
+      res = await apiClient.post<{ user: User }>('/users', { ...input, id }, { tenantId: input.tenantId });
+    } catch (err) {
+      if (isOffline(err)) throw new Error('You’re offline. Connect to the internet to give them a login.');
+      throw err;
+    }
+    const base: User = {
+      id,
+      tenantId: input.tenantId,
+      fullName: input.fullName.trim(),
+      email: input.email.trim().toLowerCase(),
+      phoneNumber: formatPhoneNumber(input.phoneNumber),
+      role: input.role,
+      departmentId: input.departmentId,
+      fellowshipUnitId: input.fellowshipUnitId ?? null,
+      isActive: true,
+      createdAt: new Date().toISOString(),
+    };
+    const user: User = res?.user ? { ...base, ...res.user } : base;
+    saveDb((draft) => {
+      draft.users = draft.users.filter((u) => u.id !== user.id);
+      draft.users.push(user);
+    });
+    return user;
+  },
+
   async updateUser(
     userId: string,
     input: {
@@ -4061,14 +4102,16 @@ export const LeadershipService = {
       await PlatformService.updateUser(existingLogin.id, { role: hodRole, departmentId: dept.id, fellowshipUnitId: null, isActive: true });
       userId = existingLogin.id;
     } else {
-      userId = PlatformService.createUser({
-        tenantId: input.tenantId,
-        fullName: member.fullName,
-        email,
-        phoneNumber: member.phoneNumber,
-        role: hodRole,
-        departmentId: dept.id,
-      }).id;
+      userId = (
+        await PlatformService.createUserConfirmed({
+          tenantId: input.tenantId,
+          fullName: member.fullName,
+          email,
+          phoneNumber: member.phoneNumber,
+          role: hodRole,
+          departmentId: dept.id,
+        })
+      ).id;
     }
 
     // 3. The new head's place on the team
@@ -4153,15 +4196,17 @@ export const LeadershipService = {
       await PlatformService.updateUser(existingLogin.id, { role: leaderRole, fellowshipUnitId: unit.id, departmentId: dept?.id ?? null, isActive: true });
       userId = existingLogin.id;
     } else {
-      userId = PlatformService.createUser({
-        tenantId: input.tenantId,
-        fullName: member.fullName,
-        email,
-        phoneNumber: member.phoneNumber,
-        role: leaderRole,
-        departmentId: dept?.id ?? null,
-        fellowshipUnitId: unit.id,
-      }).id;
+      userId = (
+        await PlatformService.createUserConfirmed({
+          tenantId: input.tenantId,
+          fullName: member.fullName,
+          email,
+          phoneNumber: member.phoneNumber,
+          role: leaderRole,
+          departmentId: dept?.id ?? null,
+          fellowshipUnitId: unit.id,
+        })
+      ).id;
     }
 
     // 3. The bacenta itself, and who belongs to it
