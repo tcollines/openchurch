@@ -1724,91 +1724,76 @@ app.post('/api/admin/reset-church-data', requireTenantAuth, async (req: TenantRe
       select: { email: true },
     });
 
-    const result = await prisma.$transaction(async (tx) => {
-      // 1. Delete dependent / leaf operational records in topological FK order
-      await tx.discipleshipAttendance.deleteMany({ where: { tenantId } });
-      await tx.discipleshipEnrollment.deleteMany({ where: { tenantId } });
-      await tx.discipleshipClass.deleteMany({ where: { tenantId } });
-      await tx.discipleshipSettings.deleteMany({ where: { tenantId } });
-      await tx.discipleshipLesson.deleteMany({ where: { tenantId } });
-      await tx.discipleshipCourse.deleteMany({ where: { tenantId } });
-      await tx.firstTimerFollowup.deleteMany({ where: { tenantId } });
-
-      await tx.requisitionAccountability.deleteMany({ where: { tenantId } });
-      await tx.soulFollowupWeek.deleteMany({ where: { tenantId } });
-      await tx.soulWon.deleteMany({ where: { tenantId } });
-      await tx.absenteeFollowup.deleteMany({ where: { tenantId } });
-      await tx.teleReachout.deleteMany({ where: { tenantId } });
-
-      await tx.fellowshipMeetingAttendance.deleteMany({ where: { tenantId } });
-      await tx.fellowshipMeeting.deleteMany({ where: { tenantId } });
-      await tx.fellowshipOutreach.deleteMany({ where: { tenantId } });
-
-      await tx.serviceAttendance.deleteMany({ where: { tenantId } });
-      await tx.childAttendance.deleteMany({ where: { tenantId } });
-
-      // Delete financeTransactions before partners/requisitions/services/members (Partner has onDelete: Restrict)
-      await tx.financeTransaction.deleteMany({ where: { tenantId } });
-      await tx.deptContribution.deleteMany({ where: { tenantId } });
-      await tx.requisition.deleteMany({ where: { tenantId } });
-      await tx.workplan.deleteMany({ where: { tenantId } });
-      await tx.partner.deleteMany({ where: { tenantId } });
-
-      await tx.servingMember.deleteMany({ where: { tenantId } });
-      await tx.service.deleteMany({ where: { tenantId } });
-      await tx.child.deleteMany({ where: { tenantId } });
-      await tx.member.deleteMany({ where: { tenantId } });
-
-      // 2. Ensure all core departments exist and remove any custom departments created
-      const existingCore = await tx.department.findMany({
-        where: { tenantId, code: { not: 'CUSTOM' } },
-      });
-      const existingCodes = new Set(existingCore.map((d) => d.code));
-      for (const cd of CORE_DEPARTMENTS) {
-        if (!existingCodes.has(cd.code)) {
-          await tx.department.create({
-            data: {
-              tenantId,
-              code: cd.code,
-              name: cd.name,
-              description: cd.description,
-              slug: '',
-            },
-          });
-        }
-      }
-
-      const adminDept = await tx.department.findFirst({
-        where: { tenantId, code: 'ADMIN' },
-      });
-
-      // 3. Keep ONLY the signed-in Church Administrator and detach any fellowship/custom-dept pointers
-      const keptAdmin = await tx.user.update({
-        where: { id: adminUserId },
-        data: {
-          role: 'ADMIN',
-          departmentId: adminDept?.id ?? null,
-          fellowshipUnitId: null,
-          isActive: true,
-        },
-      });
-
-      // 4. Delete every other user/role login created in this church
-      await tx.user.deleteMany({
-        where: { tenantId, id: { not: adminUserId } },
-      });
-
-      // 5. Delete fellowship units (Bacentas & Campuses) and custom departments
-      await tx.fellowshipUnit.deleteMany({ where: { tenantId } });
-      await tx.department.deleteMany({ where: { tenantId, code: 'CUSTOM' } });
-
-      const coreDepartments = await tx.department.findMany({
-        where: { tenantId },
-        orderBy: { createdAt: 'asc' },
-      });
-
-      return { keptAdmin, coreDepartments };
+    // Work out the departments to keep before the reset, so the whole reset can run as ONE batched
+    // transaction (a single round trip). The old step-by-step interactive transaction took longer than
+    // Prisma's 5-second limit over the Supabase pooler and failed with "Transaction not found".
+    const existingCore = await prisma.department.findMany({
+      where: { tenantId, code: { not: 'CUSTOM' } },
+      select: { id: true, code: true },
     });
+    const existingCodes = new Set(existingCore.map((d) => d.code));
+    const missingCore = CORE_DEPARTMENTS.filter((cd) => !existingCodes.has(cd.code)).map((cd) => ({
+      id: crypto.randomUUID(),
+      tenantId,
+      code: cd.code,
+      name: cd.name,
+      description: cd.description,
+      slug: '',
+    }));
+    const adminDeptId =
+      existingCore.find((d) => d.code === 'ADMIN')?.id ?? missingCore.find((d) => d.code === 'ADMIN')?.id ?? null;
+    const t = { where: { tenantId } };
+
+    // Everything is scoped to THIS church (tenantId). Other churches, the church profile,
+    // core departments, subscription & payments and the signed-in Administrator are kept.
+    const ops: Prisma.PrismaPromise<unknown>[] = [
+      // 1. Leaf records first, in foreign-key order
+      prisma.discipleshipAttendance.deleteMany(t),
+      prisma.discipleshipEnrollment.deleteMany(t),
+      prisma.discipleshipClass.deleteMany(t),
+      prisma.discipleshipSettings.deleteMany(t),
+      prisma.discipleshipLesson.deleteMany(t),
+      prisma.discipleshipCourse.deleteMany(t),
+      prisma.firstTimerFollowup.deleteMany(t),
+      prisma.requisitionAccountability.deleteMany(t),
+      prisma.soulFollowupWeek.deleteMany(t),
+      prisma.soulWon.deleteMany(t),
+      prisma.absenteeFollowup.deleteMany(t),
+      prisma.teleReachout.deleteMany(t),
+      prisma.fellowshipMeetingAttendance.deleteMany(t),
+      prisma.fellowshipMeeting.deleteMany(t),
+      prisma.fellowshipOutreach.deleteMany(t),
+      prisma.serviceAttendance.deleteMany(t),
+      prisma.childAttendance.deleteMany(t),
+      // Money before partners/requisitions/services/members (Partner is onDelete: Restrict)
+      prisma.financeTransaction.deleteMany(t),
+      prisma.deptContribution.deleteMany(t),
+      prisma.requisition.deleteMany(t),
+      prisma.workplan.deleteMany(t),
+      prisma.partner.deleteMany(t),
+      prisma.servingMember.deleteMany(t),
+      prisma.service.deleteMany(t),
+      prisma.child.deleteMany(t),
+      prisma.member.deleteMany(t),
+      // 2. Make sure every core department exists
+      ...missingCore.map((data) => prisma.department.create({ data })),
+    ];
+    const adminIndex = ops.length;
+    ops.push(
+      // 3. Keep only the signed-in Administrator, detached from bacentas & custom departments
+      prisma.user.update({
+        where: { id: adminUserId },
+        data: { role: 'ADMIN', departmentId: adminDeptId, fellowshipUnitId: null, isActive: true },
+      }),
+      prisma.user.deleteMany({ where: { tenantId, id: { not: adminUserId } } }),
+      // 4. Bacentas, Campuses and custom departments
+      prisma.fellowshipUnit.deleteMany(t),
+      prisma.department.deleteMany({ where: { tenantId, code: 'CUSTOM' } }),
+    );
+    const done = await prisma.$transaction(ops);
+    const keptAdmin = done[adminIndex] as Awaited<ReturnType<typeof prisma.user.update>>;
+    const coreDepartments = await prisma.department.findMany({ where: { tenantId }, orderBy: { createdAt: 'asc' } });
+    const result = { keptAdmin, coreDepartments };
 
     // Best-effort cleanup of any unconfirmed Supabase Auth invite stubs for removed users
     if (otherUsers.length > 0) {
