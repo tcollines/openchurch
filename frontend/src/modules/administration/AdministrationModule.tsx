@@ -8,6 +8,7 @@ import {
   Building2,
   Check,
   ChevronLeft,
+  ChevronRight,
   ClipboardList,
   Coins,
   Download,
@@ -35,6 +36,7 @@ import {
   X,
   Lock,
 } from 'lucide-react';
+import { AdminFinanceReportView, AdminReportSheet, adminReportPath } from './AdminFinanceReport';
 import {
   Avatar,
   Badge,
@@ -854,6 +856,9 @@ const AdminFinanceOversightTab: React.FC = () => {
   ];
   const [period, setPeriod] = useState<string>('ALL');
   const inPeriod = (d: string) => period === 'ALL' || d.startsWith(period);
+  const navigate = useNavigate();
+  const [reportOpen, setReportOpen] = useState(false);
+  const thisMonth = `${ym(now)}-01`;
 
   // Only church money shows here: partnership, confirmed bacenta money and what was spent.
   const txs = FinanceService.getTransactions(activeTenantId).filter(
@@ -875,7 +880,19 @@ const AdminFinanceOversightTab: React.FC = () => {
 
   return (
     <>
-      <PageHeader title="Finance" subtitle="Church money — partnership and bacenta money — and what was spent." />
+      <PageHeader
+        title="Finance"
+        subtitle="Church money — partnership and bacenta money — and what was spent."
+        actions={
+          <button
+            type="button"
+            onClick={() => navigate(adminReportPath({ type: 'PARTNERSHIP', period: 'MONTHLY', at: thisMonth }))}
+            className="hidden lg:inline-flex oc-btn-dark"
+          >
+            <FileText className="w-[18px] h-[18px] text-church-lime" /> Financial report
+          </button>
+        }
+      />
       <Chips items={periods} value={period} onChange={setPeriod} />
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 lg:gap-5 items-start">
         <div className="lg:col-span-2 lg:order-last">
@@ -898,6 +915,18 @@ const AdminFinanceOversightTab: React.FC = () => {
               Only partnership and bacenta money are church money. Tithe and offertory are service totals and aren’t shown here.
             </span>
           </DarkCard>
+          <button
+            type="button"
+            onClick={() => setReportOpen(true)}
+            className="lg:hidden oc-press w-full mt-4 flex items-center gap-3 px-4 py-3.5 rounded-[18px] bg-white text-left"
+          >
+            <Tile icon={FileText} tone="green" />
+            <span className="flex-1 min-w-0 flex flex-col">
+              <span className="text-[15px] font-semibold">Financial report</span>
+              <span className="oc-sub">Partnership, tithe or offertory · weekly or monthly</span>
+            </span>
+            <ChevronRight className="w-[18px] h-[18px] text-church-muted" />
+          </button>
         </div>
         <div className="lg:col-span-3">
           {txs.length === 0 ? (
@@ -933,6 +962,7 @@ const AdminFinanceOversightTab: React.FC = () => {
           )}
         </div>
       </div>
+      <AdminReportSheet open={reportOpen} onClose={() => setReportOpen(false)} />
     </>
   );
 };
@@ -1503,6 +1533,7 @@ export const AdministrationModule: React.FC = () => {
       <Route path="approvals" element={<AdminApprovalsView />} />
       <Route path="members" element={<AdminMembersAndServicesTab />} />
       <Route path="finance" element={<AdminFinanceOversightTab />} />
+      <Route path="finance/report" element={<AdminFinanceReportView />} />
       <Route path="serving" element={<AdminServingMembersTab />} />
       <Route path="more" element={<AdminMoreView />} />
       <Route path="subscription" element={<SubscriptionPage />} />

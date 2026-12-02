@@ -1868,6 +1868,106 @@ export const FinanceService = {
     };
   },
 
+  /**
+   * Administration · financial report for one kind of money between two dates.
+   * Partnership is listed by partner (pledge or one-time); tithe and offertory by service, one total each.
+   */
+  buildCategoryReport(tenantId: string, type: 'PARTNERSHIP' | 'TITHE' | 'OFFERTORY', from: string, to: string) {
+    const category =
+      type === 'PARTNERSHIP' ? FinanceCategory.PARTNERSHIP : type === 'TITHE' ? FinanceCategory.TITHE : FinanceCategory.OFFERTORY;
+    const txs = dbCache.financeTransactions
+      .filter(
+        (tx) =>
+          tx.tenantId === tenantId &&
+          tx.type === FinanceType.INCOME &&
+          tx.category === category &&
+          tx.transactionDate >= from &&
+          tx.transactionDate <= to
+      )
+      .sort((a, b) => a.transactionDate.localeCompare(b.transactionDate));
+    const total = txs.reduce((t, x) => t + Number(x.amount || 0), 0);
+
+    // Partnership · by partner
+    const isOneTime = (tx: FinanceTransaction) => {
+      const p = dbCache.partners.find((x) => x.id === tx.partnerId);
+      return /^one-time/i.test(tx.description || '') || p?.frequency === 'One-Time';
+    };
+    const partnerRows = new Map<
+      string,
+      { key: string; name: string; tier: string; oneTime: boolean; methods: string[]; lastDate: string; amount: number; count: number }
+    >();
+    const byMethod: Record<string, number> = {};
+    let pledgeTotal = 0;
+    let oneTimeTotal = 0;
+    if (type === 'PARTNERSHIP') {
+      txs.forEach((tx) => {
+        const p = dbCache.partners.find((x) => x.id === tx.partnerId);
+        const key = tx.partnerId || tx.id;
+        const oneTime = isOneTime(tx);
+        const amt = Number(tx.amount || 0);
+        const row = partnerRows.get(key) ?? {
+          key,
+          name: p?.fullName ?? (tx.description || '').replace(/^.*?—\s*/, '') ?? 'Partner',
+          tier: p?.tierOrPledge ?? '',
+          oneTime,
+          methods: [],
+          lastDate: tx.transactionDate,
+          amount: 0,
+          count: 0,
+        };
+        row.amount += amt;
+        row.count += 1;
+        row.lastDate = tx.transactionDate;
+        if (!row.methods.includes(tx.paymentMethod)) row.methods.push(tx.paymentMethod);
+        partnerRows.set(key, row);
+        byMethod[tx.paymentMethod] = (byMethod[tx.paymentMethod] ?? 0) + amt;
+        if (oneTime) oneTimeTotal += amt;
+        else pledgeTotal += amt;
+      });
+    }
+    const pledged = dbCache.partners
+      .filter((p) => p.tenantId === tenantId && p.status !== 'INACTIVE' && p.frequency !== 'One-Time')
+      .reduce((t, p) => t + Number(p.monthlyPledge || 0), 0);
+
+    // Tithe / offertory · one total per service
+    const serviceRows = new Map<string, { key: string; title: string; date: string; category: string; amount: number }>();
+    if (type !== 'PARTNERSHIP') {
+      txs.forEach((tx) => {
+        const svc = tx.serviceId ? dbCache.services.find((s) => s.id === tx.serviceId) : null;
+        const key = svc?.id ?? `day-${tx.transactionDate}`;
+        const row = serviceRows.get(key) ?? {
+          key,
+          title: svc?.title ?? 'Recorded without a service',
+          date: svc?.serviceDate ?? tx.transactionDate,
+          category: svc?.category ?? '',
+          amount: 0,
+        };
+        row.amount += Number(tx.amount || 0);
+        serviceRows.set(key, row);
+      });
+    }
+    const services = [...serviceRows.values()].sort((a, b) => a.date.localeCompare(b.date));
+    const highest = services.reduce<(typeof services)[number] | null>((h, s) => (!h || s.amount > h.amount ? s : h), null);
+    const sumCat = (c: string) => services.filter((s) => s.category === c).reduce((t, s) => t + s.amount, 0);
+    return {
+      type,
+      from,
+      to,
+      total,
+      count: txs.length,
+      partners: [...partnerRows.values()].sort((a, b) => b.amount - a.amount),
+      pledgeTotal,
+      oneTimeTotal,
+      byMethod,
+      pledged,
+      services,
+      highest,
+      sundays: sumCat('SUNDAY'),
+      midweek: sumCat('MIDWEEK'),
+      special: sumCat('SPECIAL'),
+    };
+  },
+
   recordExpense(input: {
     tenantId: string;
     serviceId?: string | null;
