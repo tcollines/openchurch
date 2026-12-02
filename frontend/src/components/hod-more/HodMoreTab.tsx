@@ -88,7 +88,7 @@ const DEPT_SHORT: Record<string, string> = {
   [DepartmentCode.ADMIN]: 'Administration',
   [DepartmentCode.FINANCE]: 'Finance',
   [DepartmentCode.BACENTA]: 'Bacentas',
-  [DepartmentCode.AIRPORT_STARS]: 'Airport Stars',
+  [DepartmentCode.AIRPORT_STARS]: 'Ushers & Airport Stars',
   [DepartmentCode.TELE_PASTORING]: 'Tele Pastoring',
   [DepartmentCode.CHILDRENS_CHURCH]: 'Children’s Church',
   [DepartmentCode.CAMPUSES]: 'Campuses',
@@ -210,7 +210,7 @@ export const HodMoreTab: React.FC<{ departmentCode: DepartmentCode; /** For a ch
   const monthKey = new Date().toISOString().slice(0, 7);
   const contributedThisMonth = contributions.filter((c) => c.contributionDate.startsWith(monthKey)).reduce((s, c) => s + c.amount, 0);
   const deptLabel =
-    ({ FINANCE: 'Finance', BACENTA: 'Bacentas', AIRPORT_STARS: 'Airport Stars', TELE_PASTORING: 'Tele Pastoring', CHILDRENS_CHURCH: 'Children’s Church', CAMPUSES: 'Campuses', DISCIPLESHIP: 'Discipleship', ADMIN: 'Administration' } as Record<string, string>)[departmentCode] ||
+    ({ FINANCE: 'Finance', BACENTA: 'Bacentas', AIRPORT_STARS: 'Ushers & Airport Stars', TELE_PASTORING: 'Tele Pastoring', CHILDRENS_CHURCH: 'Children’s Church', CAMPUSES: 'Campuses', DISCIPLESHIP: 'Discipleship', ADMIN: 'Administration' } as Record<string, string>)[departmentCode] ||
     department?.name ||
     'The department';
 

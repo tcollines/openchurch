@@ -163,7 +163,7 @@ const AppRoutes: React.FC = () => {
         }
       />
 
-      {/* 4. Airport Stars Dept (HOD + Check-In-Locked Members) */}
+      {/* 4. Ushers & Airport Stars Dept (HOD + Check-In-Locked Members) */}
       <Route
         path="/airport-stars/*"
         element={

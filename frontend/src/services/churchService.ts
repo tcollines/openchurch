@@ -1834,7 +1834,7 @@ export const FinanceService = {
           status = { label: 'Reachout', kind: 'neutral' };
         }
         const dept = tx.departmentId ? dbCache.departments.find((x) => x.id === tx.departmentId) : null;
-        const DEPT_LABEL: Record<string, string> = { FINANCE: 'Finance', BACENTA: 'Bacentas', AIRPORT_STARS: 'Airport Stars', TELE_PASTORING: 'Tele Pastoring', CHILDRENS_CHURCH: 'Children’s Church', CAMPUSES: 'Campuses', DISCIPLESHIP: 'Discipleship', ADMIN: 'Administration' };
+        const DEPT_LABEL: Record<string, string> = { FINANCE: 'Finance', BACENTA: 'Bacentas', AIRPORT_STARS: 'Ushers & Airport Stars', TELE_PASTORING: 'Tele Pastoring', CHILDRENS_CHURCH: 'Children’s Church', CAMPUSES: 'Campuses', DISCIPLESHIP: 'Discipleship', ADMIN: 'Administration' };
         const deptLabel = dept ? (dept.code && dept.code !== 'CUSTOM' ? DEPT_LABEL[dept.code] ?? dept.name : dept.name) : '';
         return { tx, status, department: deptLabel };
       });
@@ -3230,7 +3230,7 @@ export const CouncilService = {
   },
 };
 
-/** The church's shared member list, as managed by Administration and the Head of Airport Stars. */
+/** The church's shared member list, as managed by Administration and the Head of Ushers & Airport Stars. */
 export const MemberDirectoryService = {
   /** Adds to the member list on this device and saves it to the server in the background. */
   async addMember(input: {

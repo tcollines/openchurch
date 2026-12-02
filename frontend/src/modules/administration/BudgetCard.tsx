@@ -8,7 +8,7 @@ import { Card, Stats } from '@/components/ui/kit';
 const LABEL: Record<string, string> = {
   FINANCE: 'Finance',
   BACENTA: 'Bacentas',
-  AIRPORT_STARS: 'Airport Stars',
+  AIRPORT_STARS: 'Ushers & Airport Stars',
   TELE_PASTORING: 'Tele Pastoring',
   CHILDRENS_CHURCH: 'Children’s Church',
   CAMPUSES: 'Campuses',

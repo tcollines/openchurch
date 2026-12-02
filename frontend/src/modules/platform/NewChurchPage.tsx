@@ -41,7 +41,7 @@ export const TIMEZONES = Array.from(new Set(COUNTRIES.map((c) => c.tz)));
 const HOD_DEPTS: { code: DepartmentCode; label: string }[] = [
   { code: DepartmentCode.FINANCE, label: 'Finance' },
   { code: DepartmentCode.BACENTA, label: 'Bacentas' },
-  { code: DepartmentCode.AIRPORT_STARS, label: 'Airport Stars' },
+  { code: DepartmentCode.AIRPORT_STARS, label: 'Ushers & Airport Stars' },
   { code: DepartmentCode.TELE_PASTORING, label: 'Tele Pastoring' },
   { code: DepartmentCode.CHILDRENS_CHURCH, label: 'Children’s Church' },
   { code: DepartmentCode.CAMPUSES, label: 'Campuses' },
@@ -440,7 +440,7 @@ export const NewChurchPage: React.FC = () => {
         <span className="flex flex-col">
           <span className="text-[15px] font-semibold">All 7 departments are set up</span>
           <span className="oc-sub !text-[#3E5B2A]">
-            Administration, Finance, Bacentas, Airport Stars, Tele Pastoring, Children’s Church, Campuses
+            Administration, Finance, Bacentas, Ushers & Airport Stars, Tele Pastoring, Children’s Church, Campuses
           </span>
         </span>
       </div>

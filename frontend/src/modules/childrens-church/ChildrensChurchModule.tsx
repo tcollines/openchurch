@@ -296,13 +296,13 @@ const KidsCheckInView: React.FC = () => {
             {services.length > 0 ? (
               <PickerRow
                 icon={CalendarDays}
-                label="Service · from Airport Stars"
+                label="Service · from Ushers & Airport Stars"
                 value={activeServiceId}
                 onChange={setSelectedServiceId}
                 options={services.map((sv) => ({ value: sv.id, label: `${sv.title} · ${formatDate(sv.serviceDate)}` }))}
               />
             ) : (
-              <EmptyState icon={CalendarDays} title="No service yet" sub="Airport Stars creates the service — it will show up here." />
+              <EmptyState icon={CalendarDays} title="No service yet" sub="Ushers & Airport Stars creates the service — it will show up here." />
             )}
             <Card className="hidden lg:flex">
               <SectionTitle title="Safe check-out" aside="Always on" />

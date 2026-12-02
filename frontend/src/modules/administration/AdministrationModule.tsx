@@ -110,7 +110,7 @@ const DEPT_META: Record<string, { icon: React.ElementType; tone: TileTone; to: s
 const DEPT_SHORT: Record<string, string> = {
   [DepartmentCode.FINANCE]: 'Finance',
   [DepartmentCode.BACENTA]: 'Bacentas',
-  [DepartmentCode.AIRPORT_STARS]: 'Airport Stars',
+  [DepartmentCode.AIRPORT_STARS]: 'Ushers & Airport Stars',
   [DepartmentCode.TELE_PASTORING]: 'Tele Pastoring',
   [DepartmentCode.CHILDRENS_CHURCH]: 'Children’s Church',
   [DepartmentCode.CAMPUSES]: 'Campuses',

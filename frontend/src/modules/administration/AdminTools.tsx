@@ -41,7 +41,7 @@ const monthName = (d = new Date()) => d.toLocaleDateString('en-GB', { month: 'lo
 export const DEPT_LOOK: Record<string, { icon: React.ElementType; tone: TileTone; label: string }> = {
   [DepartmentCode.FINANCE]: { icon: Wallet, tone: 'amber', label: 'Finance' },
   [DepartmentCode.BACENTA]: { icon: Home, tone: 'lime', label: 'Bacentas' },
-  [DepartmentCode.AIRPORT_STARS]: { icon: Plane, tone: 'blue', label: 'Airport Stars' },
+  [DepartmentCode.AIRPORT_STARS]: { icon: Plane, tone: 'blue', label: 'Ushers & Airport Stars' },
   [DepartmentCode.TELE_PASTORING]: { icon: HeartPulse, tone: 'violet', label: 'Tele Pastoring' },
   [DepartmentCode.CHILDRENS_CHURCH]: { icon: Baby, tone: 'rose', label: 'Children’s Church' },
   [DepartmentCode.CAMPUSES]: { icon: GraduationCap, tone: 'indigo', label: 'Campuses' },

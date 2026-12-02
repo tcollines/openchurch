@@ -145,7 +145,7 @@ export const getNavItemsForRole = (role: UserRole): NavItem[] => {
         { to: '/discipleship/more', label: 'More', shortLabel: 'More', icon: MoreHorizontal },
       ];
     case UserRole.DISCIPLESHIP_MEMBER:
-      // Check-in only, like Airport Stars members.
+      // Check-in only, like Ushers & Airport Stars members.
       return [{ to: '/discipleship/classes', label: 'Class check-in', shortLabel: 'Check-In', icon: CheckCircle2 }];
     // A church's own departments: ':dept' is swapped for the department's id by the shell.
     case UserRole.DEPT_HOD:
@@ -168,8 +168,8 @@ const DEPT_LABEL: Partial<Record<UserRole, string>> = {
   [UserRole.FINANCE_OFFICER]: 'Finance',
   [UserRole.BACENTA_HOD]: 'Bacentas',
   [UserRole.BACENTA_LEADER]: 'My bacenta',
-  [UserRole.AIRPORT_HOD]: 'Airport Stars',
-  [UserRole.AIRPORT_MEMBER]: 'Airport Stars',
+  [UserRole.AIRPORT_HOD]: 'Ushers & Airport Stars',
+  [UserRole.AIRPORT_MEMBER]: 'Ushers & Airport Stars',
   [UserRole.TELE_HOD]: 'Tele Pastoring',
   [UserRole.TELE_PASTOR]: 'Tele Pastoring',
   [UserRole.CHILDREN_HOD]: 'Children’s Church',
@@ -189,8 +189,8 @@ const SHORT_ROLE: Record<UserRole, string> = {
   [UserRole.FINANCE_OFFICER]: 'Finance team',
   [UserRole.BACENTA_HOD]: 'Head of Bacentas',
   [UserRole.BACENTA_LEADER]: 'Bacenta Leader',
-  [UserRole.AIRPORT_HOD]: 'Head of Airport Stars',
-  [UserRole.AIRPORT_MEMBER]: 'Airport Stars · Check-in',
+  [UserRole.AIRPORT_HOD]: 'Head of Ushers & Airport Stars',
+  [UserRole.AIRPORT_MEMBER]: 'Ushers & Airport Stars · Check-in',
   [UserRole.TELE_HOD]: 'Head of Tele Pastoring',
   [UserRole.TELE_PASTOR]: 'Tele Pastor',
   [UserRole.CHILDREN_HOD]: 'Head of Children’s Church',
@@ -206,7 +206,7 @@ const SHORT_ROLE: Record<UserRole, string> = {
 const ADMIN_DEPTS: { to: string; label: string; icon: React.ElementType; bg: string; fg: string }[] = [
   { to: '/finance/collections', label: 'Finance', icon: Wallet, bg: '#FCEFD9', fg: '#7A4300' },
   { to: '/bacentas/hod', label: 'Bacentas', icon: Home, bg: '#E3F1D4', fg: '#2F5D10' },
-  { to: '/airport-stars/checkin', label: 'Airport Stars', icon: Plane, bg: '#DDEBF7', fg: '#1D4E7A' },
+  { to: '/airport-stars/checkin', label: 'Ushers & Airport Stars', icon: Plane, bg: '#DDEBF7', fg: '#1D4E7A' },
   { to: '/tele-pastoring/absentees', label: 'Tele Pastoring', icon: HeartPulse, bg: '#ECE3F6', fg: '#55307F' },
   { to: '/children/checkin', label: 'Children’s Church', icon: Baby, bg: '#F7DEDF', fg: '#8A2B33' },
   { to: '/campuses/hod', label: 'Campuses', icon: GraduationCap, bg: '#E4E6F7', fg: '#33397F' },
@@ -219,7 +219,7 @@ const isEnd = (to: string) => to.endsWith('/hod') || to.endsWith('/my-unit');
 export const ADMIN_DEPT_VIEWS: { prefix: string; key: string; label: string; role: UserRole }[] = [
   { prefix: '/finance', key: 'finance', label: 'Finance', role: UserRole.FINANCE_HOD },
   { prefix: '/bacentas', key: 'bacentas', label: 'Bacentas', role: UserRole.BACENTA_HOD },
-  { prefix: '/airport-stars', key: 'airport-stars', label: 'Airport Stars', role: UserRole.AIRPORT_HOD },
+  { prefix: '/airport-stars', key: 'airport-stars', label: 'Ushers & Airport Stars', role: UserRole.AIRPORT_HOD },
   { prefix: '/tele-pastoring', key: 'tele-pastoring', label: 'Tele Pastoring', role: UserRole.TELE_HOD },
   { prefix: '/children', key: 'children', label: 'Children’s Church', role: UserRole.CHILDREN_HOD },
   { prefix: '/campuses', key: 'campuses', label: 'Campuses', role: UserRole.CAMPUS_HOD },

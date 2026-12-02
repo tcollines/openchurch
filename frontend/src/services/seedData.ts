@@ -93,7 +93,7 @@ export const createDepartmentsForTenant = (tenantId: string): Department[] => [
     id: `${tenantId}-dept-airport`,
     tenantId,
     code: DepartmentCode.AIRPORT_STARS,
-    name: 'Airport Stars',
+    name: 'Ushers & Airport Stars',
     description: 'Service creation, rapid member check-in & first-timer registration',
   },
   {

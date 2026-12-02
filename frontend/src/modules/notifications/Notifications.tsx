@@ -54,7 +54,7 @@ const HEAD_DEPT: Partial<Record<UserRole, DepartmentCode>> = {
 const DEPT_LABEL: Record<string, string> = {
   FINANCE: 'Finance',
   BACENTA: 'Bacentas',
-  AIRPORT_STARS: 'Airport Stars',
+  AIRPORT_STARS: 'Ushers & Airport Stars',
   TELE_PASTORING: 'Tele Pastoring',
   CHILDRENS_CHURCH: 'Children’s Church',
   CAMPUSES: 'Campuses',

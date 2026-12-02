@@ -15,7 +15,7 @@ const DEPT_SHORT: Record<string, string> = {
   [DepartmentCode.ADMIN]: 'Administration',
   [DepartmentCode.FINANCE]: 'Finance',
   [DepartmentCode.BACENTA]: 'Bacentas',
-  [DepartmentCode.AIRPORT_STARS]: 'Airport Stars',
+  [DepartmentCode.AIRPORT_STARS]: 'Ushers & Airport Stars',
   [DepartmentCode.TELE_PASTORING]: 'Tele Pastoring',
   [DepartmentCode.CHILDRENS_CHURCH]: 'Children’s Church',
   [DepartmentCode.CAMPUSES]: 'Campuses',
@@ -273,7 +273,7 @@ export const DepartmentTeamView: React.FC<{ departmentCode: DepartmentCode; depa
         </span>
         <span className="flex-1 flex flex-col">
           <span className="text-[15px] font-semibold">Not in the database?</span>
-          <span className="oc-sub">Register them as a church member first (Airport Stars check-in or Administration).</span>
+          <span className="oc-sub">Register them as a church member first (Ushers & Airport Stars check-in or Administration).</span>
         </span>
       </div>
 

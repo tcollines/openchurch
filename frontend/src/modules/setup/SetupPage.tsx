@@ -56,7 +56,7 @@ const STEP_INDEX: Record<Step, number> = { church: 0, edit: 0, heads: 1, trial: 
 const DEPTS: { code: DepartmentCode; label: string; icon: React.ElementType; tone: TileTone }[] = [
   { code: DepartmentCode.ADMIN, label: 'Administration', icon: ShieldCheck, tone: 'lime' },
   { code: DepartmentCode.FINANCE, label: 'Finance', icon: Wallet, tone: 'amber' },
-  { code: DepartmentCode.AIRPORT_STARS, label: 'Airport Stars', icon: Plane, tone: 'blue' },
+  { code: DepartmentCode.AIRPORT_STARS, label: 'Ushers & Airport Stars', icon: Plane, tone: 'blue' },
   { code: DepartmentCode.BACENTA, label: 'Bacentas', icon: Home, tone: 'violet' },
   { code: DepartmentCode.TELE_PASTORING, label: 'Tele Pastoring', icon: PhoneCall, tone: 'rose' },
   { code: DepartmentCode.CHILDRENS_CHURCH, label: 'Children’s Church', icon: Baby, tone: 'amber' },

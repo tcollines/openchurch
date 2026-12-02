@@ -330,8 +330,8 @@ const ROLE_TITLES: Record<UserRole, string> = {
   FINANCE_OFFICER: 'Finance Officer',
   BACENTA_HOD: 'Head of Bacentas',
   BACENTA_LEADER: 'Bacenta Leader',
-  AIRPORT_HOD: 'Head of Airport Stars',
-  AIRPORT_MEMBER: 'Airport Stars Check-In',
+  AIRPORT_HOD: 'Head of Ushers & Airport Stars',
+  AIRPORT_MEMBER: 'Ushers & Airport Stars Check-In',
   TELE_HOD: 'Head of Tele Pastoring',
   TELE_PASTOR: 'Tele Pastor',
   CHILDREN_HOD: "Head of Children's Church",
@@ -460,7 +460,7 @@ const CORE_DEPARTMENTS: { code: DepartmentCode; name: string; description: strin
   },
   {
     code: 'AIRPORT_STARS',
-    name: 'Airport Stars',
+    name: 'Ushers & Airport Stars',
     description: 'Service creation, rapid member check-in & first-timer registration',
   },
   {
@@ -2375,7 +2375,7 @@ app.patch('/api/members/:id', requireTenantAuth, async (req: TenantRequest, res)
 // Remove a member from (or restore them to) the church's member list. Records are kept.
 app.patch('/api/members/:id/active', requireTenantAuth, async (req: TenantRequest, res) => {
   if (!['ADMIN', 'AIRPORT_HOD', 'PLATFORM_ADMIN'].includes(String(req.userRole))) {
-    res.status(403).json({ error: 'Only Administration or the Head of Airport Stars can change the member list' });
+    res.status(403).json({ error: 'Only Administration or the Head of Ushers & Airport Stars can change the member list' });
     return;
   }
   const tenantId = resolveTargetTenantId(req);
