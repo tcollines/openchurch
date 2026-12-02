@@ -228,7 +228,7 @@ export const ADMIN_DEPT_VIEWS: { prefix: string; key: string; label: string; rol
 ];
 
 /** Screens opened from More / Inspect: own back arrow, no greeting header, no bottom bar on phones. */
-const SUB_PAGE = /^\/(admin\/(inspect|requests|contributions|team|profile|subscription)|platform\/tenants\/(?!new)[^/]+|airport-stars\/members\/[^/]+|notifications)/;
+const SUB_PAGE = /^\/(admin\/(inspect|requests|contributions|team|profile|subscription|bacentas)|platform\/tenants\/(?!new)[^/]+|airport-stars\/members\/[^/]+|notifications)/;
 
 const today = () =>
   new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });

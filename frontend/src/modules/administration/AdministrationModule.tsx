@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import {
@@ -37,6 +37,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { AdminFinanceReportView, AdminReportSheet, adminReportPath } from './AdminFinanceReport';
+import { AdminBacentaPage, AdminBacentasPage, HeadsAndLeaders } from './AdminLeadership';
 import {
   Avatar,
   Badge,
@@ -980,6 +981,8 @@ const AdminServingMembersTab: React.FC = () => {
   const allAtt = AttendanceAndMemberService.getServiceAttendance(activeTenantId);
   const tenantUsers = PlatformService.getUsersForTenant(activeTenantId);
   const [deptFilter, setDeptFilter] = useState('ALL');
+  const [teamView, setTeamView] = useState<'heads' | 'serving'>('heads');
+  const teamTimer = useRef<number | undefined>(undefined);
 
   const [assignOpen, setAssignOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<TeamEditTarget | null>(null);
@@ -1031,10 +1034,42 @@ const AdminServingMembersTab: React.FC = () => {
     (d) => serving.some((sm) => sm.departmentId === d.id) || tenantUsers.some((u) => u.departmentId === d.id)
   );
 
+  const flashTeam = (msg: string) => {
+    setTeamNotice(msg);
+    window.clearTimeout(teamTimer.current);
+    teamTimer.current = window.setTimeout(() => setTeamNotice(''), 5000);
+  };
+  const viewSwitch = (
+    <div className="lg:max-w-[420px]">
+      <Segment
+        options={[
+          { value: 'heads', label: 'Heads & leaders' },
+          { value: 'serving', label: `Serving team · ${serving.length}` },
+        ]}
+        value={teamView}
+        onChange={(v) => setTeamView(v as 'heads' | 'serving')}
+      />
+    </div>
+  );
+  if (teamView === 'heads') {
+    return (
+      <>
+        <PageHeader title="Team" subtitle="Department heads, bacenta leaders and who is serving." />
+        {viewSwitch}
+        {teamNotice && (
+          <p role="status" className="m-0 px-3.5 py-2.5 rounded-2xl bg-church-posSoft text-sm font-semibold text-[#0E5A37]">
+            {teamNotice}
+          </p>
+        )}
+        <HeadsAndLeaders onNotice={flashTeam} />
+      </>
+    );
+  }
+
   return (
     <>
       <PageHeader
-        title="Serving team"
+        title="Team"
         subtitle={`${serving.length} people serving · ${tenantUsers.length} dashboard logins. Tap anyone to edit.`}
         actions={
           <button type="button" onClick={() => setAssignOpen(true)} className="oc-btn-dark">
@@ -1042,6 +1077,7 @@ const AdminServingMembersTab: React.FC = () => {
           </button>
         }
       />
+      {viewSwitch}
       {teamNotice && (
         <p role="status" className="m-0 px-3.5 py-2.5 rounded-2xl bg-church-posSoft text-sm font-semibold text-[#0E5A37]">
           {teamNotice}
@@ -1432,10 +1468,13 @@ const AdminMoreView: React.FC = () => {
   const approved = reqs.filter((r) => (r.status === 'Approved' || r.status === 'Paid') && new Date(r.at) >= m0).length;
   const given = tid ? churchContributions(tid, m0).reduce((a, c) => a + Number(c.amount), 0) : 0;
   const team = tid ? teamAttendance(tid) : null;
+  const bacentaCount = tid ? FellowshipService.getUnits(tid, FellowshipUnitType.BACENTA).length : 0;
+  const bacentaSub = `${bacentaCount} bacenta${bacentaCount === 1 ? '' : 's'} · leaders, meeting days & members`;
   const short = (n: number) => (n >= 1_000_000 ? `${Math.round(n / 10_000) / 100}M` : n >= 1_000 ? `${Math.round(n / 1_000)}K` : `${n}`);
   const tools: { label: string; sub: string; icon: React.ElementType; to: string }[] = [
     { label: 'Requisitions & workplans', sub: `${pending} pending · ${approved} approved this month`, icon: FileText, to: '/admin/requests' },
     { label: 'Contributions', sub: `UGX ${short(given)} from all teams this month`, icon: Coins, to: '/admin/contributions' },
+    { label: 'Bacentas', sub: bacentaSub, icon: Home, to: '/admin/bacentas' },
     { label: 'Team & duty', sub: team ? `${team.pct}% team attendance · ${team.people.length} serving` : 'Who serves, who’s on duty', icon: Users, to: '/admin/team' },
     ...(user?.role === UserRole.ADMIN ? [{ label: 'Church profile', sub: 'Name, logo, contact & location', icon: Building2, to: '/admin/profile' }] : []),
     { label: 'Subscription', sub: subscriptionSub(tenant), icon: Wallet, to: '/admin/subscription' },
@@ -1538,6 +1577,8 @@ export const AdministrationModule: React.FC = () => {
       <Route path="more" element={<AdminMoreView />} />
       <Route path="subscription" element={<SubscriptionPage />} />
       <Route path="inspect/:key" element={<InspectDepartmentPage />} />
+      <Route path="bacentas" element={<AdminBacentasPage />} />
+      <Route path="bacentas/:id" element={<AdminBacentaPage />} />
       <Route path="requests" element={<RequestsPage />} />
       <Route path="contributions" element={<ContributionsPage />} />
       <Route path="team" element={<TeamAttendancePage />} />

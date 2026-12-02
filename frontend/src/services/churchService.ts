@@ -3921,3 +3921,244 @@ export const ReceiptService = {
     return res.url;
   },
 };
+
+// ─── ADMINISTRATION · DEPARTMENT HEADS, BACENTA LEADERS & BACENTA DETAILS ─────
+
+const HOD_ROLE_BY_CODE: Partial<Record<DepartmentCode, UserRole>> = {
+  [DepartmentCode.FINANCE]: UserRole.FINANCE_HOD,
+  [DepartmentCode.BACENTA]: UserRole.BACENTA_HOD,
+  [DepartmentCode.AIRPORT_STARS]: UserRole.AIRPORT_HOD,
+  [DepartmentCode.TELE_PASTORING]: UserRole.TELE_HOD,
+  [DepartmentCode.CHILDRENS_CHURCH]: UserRole.CHILDREN_HOD,
+  [DepartmentCode.CAMPUSES]: UserRole.CAMPUS_HOD,
+  [DepartmentCode.DISCIPLESHIP]: UserRole.DISCIPLESHIP_HOD,
+  [DepartmentCode.CUSTOM]: UserRole.DEPT_HOD,
+};
+/** The team login a former head keeps (none for Bacentas / Campuses, whose team are unit leaders). */
+const TEAM_ROLE_BY_CODE: Partial<Record<DepartmentCode, UserRole>> = {
+  [DepartmentCode.FINANCE]: UserRole.FINANCE_OFFICER,
+  [DepartmentCode.AIRPORT_STARS]: UserRole.AIRPORT_MEMBER,
+  [DepartmentCode.TELE_PASTORING]: UserRole.TELE_PASTOR,
+  [DepartmentCode.CHILDRENS_CHURCH]: UserRole.CHILDREN_WORKER,
+  [DepartmentCode.DISCIPLESHIP]: UserRole.DISCIPLESHIP_MEMBER,
+  [DepartmentCode.CUSTOM]: UserRole.DEPT_MEMBER,
+};
+const samePhone = (a?: string, b?: string) => {
+  const d = (s?: string) => (s || '').replace(/\D/g, '').slice(-9);
+  return !!d(a) && d(a) === d(b);
+};
+
+export type DepartmentHead = { user: User | null; member: Member | null; serving: ServingMember | null; name: string };
+
+export const LeadershipService = {
+  hodRoleFor(dept: Department): UserRole | null {
+    return HOD_ROLE_BY_CODE[dept.code as DepartmentCode] ?? null;
+  },
+
+  /** Departments that have a head (everything except Administration). */
+  departmentsWithHeads(tenantId: string): Department[] {
+    return dbCache.departments.filter((d) => d.tenantId === tenantId && d.code !== DepartmentCode.ADMIN && HOD_ROLE_BY_CODE[d.code as DepartmentCode]);
+  },
+
+  getHead(tenantId: string, dept: Department): DepartmentHead | null {
+    const role = HOD_ROLE_BY_CODE[dept.code as DepartmentCode];
+    const user =
+      dbCache.users.find((u) => u.tenantId === tenantId && u.isActive !== false && u.role === role && u.departmentId === dept.id) ??
+      // Core departments: an older head login may not carry the department id.
+      (dept.code !== DepartmentCode.CUSTOM
+        ? dbCache.users.find((u) => u.tenantId === tenantId && u.isActive !== false && u.role === role && !u.departmentId) ?? null
+        : null);
+    const serving =
+      dbCache.servingMembers.find((s) => s.tenantId === tenantId && s.departmentId === dept.id && (user ? s.userId === user.id : s.servingRole === 'HOD')) ??
+      dbCache.servingMembers.find((s) => s.tenantId === tenantId && s.departmentId === dept.id && s.servingRole === 'HOD') ??
+      null;
+    const member = serving ? dbCache.members.find((m) => m.id === serving.memberId) ?? null : null;
+    if (!user && !member) return null;
+    return { user: user ?? null, member, serving, name: user?.fullName ?? member?.fullName ?? '' };
+  },
+
+  /** A church member's existing login in this church (linked through a team, or matched by phone). */
+  loginForMember(tenantId: string, member: Member): User | null {
+    const linked = dbCache.servingMembers.find((s) => s.tenantId === tenantId && s.memberId === member.id && s.userId);
+    const byLink = linked ? dbCache.users.find((u) => u.id === linked.userId) : undefined;
+    return byLink ?? dbCache.users.find((u) => u.tenantId === tenantId && samePhone(u.phoneNumber, member.phoneNumber)) ?? null;
+  },
+
+  /**
+   * Make a church member head of a department. The old head either stays on the team or leaves it.
+   * The new head signs in as that department's head (a login is made and invited if they have none).
+   */
+  async changeHead(input: { tenantId: string; departmentId: string; memberId: string; email?: string; oldHead: 'TEAM' | 'LEAVE' }): Promise<string> {
+    const dept = dbCache.departments.find((d) => d.id === input.departmentId && d.tenantId === input.tenantId);
+    if (!dept) throw new Error('Department not found.');
+    const hodRole = HOD_ROLE_BY_CODE[dept.code as DepartmentCode];
+    if (!hodRole) throw new Error('This department has no head.');
+    const member = dbCache.members.find((m) => m.id === input.memberId && m.tenantId === input.tenantId);
+    if (!member) throw new Error('Pick the new head.');
+    const current = LeadershipService.getHead(input.tenantId, dept);
+    const existingLogin = LeadershipService.loginForMember(input.tenantId, member);
+    if (current?.member?.id === member.id || (existingLogin && current?.user?.id === existingLogin.id)) {
+      throw new Error(`${member.fullName} is already head of ${dept.name}.`);
+    }
+    if (existingLogin && (existingLogin.role === UserRole.ADMIN || existingLogin.role === UserRole.PLATFORM_ADMIN)) {
+      throw new Error(`${member.fullName} signs in as the Church Administrator — pick someone else.`);
+    }
+    if (existingLogin?.role === UserRole.BACENTA_LEADER || existingLogin?.role === UserRole.CAMPUS_LEADER) {
+      if (dbCache.fellowshipUnits.some((u) => u.leaderUserId === existingLogin.id)) {
+        throw new Error(`${member.fullName} leads a ${existingLogin.role === UserRole.BACENTA_LEADER ? 'bacenta' : 'campus'}. Change that leader first.`);
+      }
+    }
+    const email = (input.email || '').trim().toLowerCase();
+    if (!existingLogin) {
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error(`Enter ${member.fullName}’s email so they can sign in.`);
+      const taken = dbCache.users.find((u) => u.email.toLowerCase() === email);
+      if (taken) throw new Error(`${email} already signs in as ${taken.fullName}.`);
+    }
+
+    // 1. The old head
+    if (current?.user) {
+      const teamRole = TEAM_ROLE_BY_CODE[dept.code as DepartmentCode];
+      if (input.oldHead === 'TEAM' && teamRole) await PlatformService.updateUser(current.user.id, { role: teamRole, departmentId: dept.id });
+      else await PlatformService.updateUser(current.user.id, { isActive: false });
+    }
+    saveDb((draft) => {
+      draft.servingMembers.forEach((s) => {
+        if (s.departmentId === dept.id && s.servingRole === 'HOD') s.servingRole = 'Member';
+      });
+      if (input.oldHead === 'LEAVE' && current?.serving) {
+        draft.servingMembers = draft.servingMembers.filter((s) => s.id !== current.serving!.id);
+      }
+    });
+
+    // 2. The new head's login
+    let userId: string;
+    if (existingLogin) {
+      await PlatformService.updateUser(existingLogin.id, { role: hodRole, departmentId: dept.id, fellowshipUnitId: null, isActive: true });
+      userId = existingLogin.id;
+    } else {
+      userId = PlatformService.createUser({
+        tenantId: input.tenantId,
+        fullName: member.fullName,
+        email,
+        phoneNumber: member.phoneNumber,
+        role: hodRole,
+        departmentId: dept.id,
+      }).id;
+    }
+
+    // 3. The new head's place on the team
+    saveDb((draft) => {
+      const s = draft.servingMembers.find((x) => x.departmentId === dept.id && x.memberId === member.id);
+      if (s) {
+        s.servingRole = 'HOD';
+        s.userId = userId;
+      } else {
+        draft.servingMembers.push({
+          id: uid('sm'),
+          tenantId: input.tenantId,
+          departmentId: dept.id,
+          memberId: member.id,
+          servingRole: 'HOD',
+          userId,
+          joinedDeptAt: new Date().toISOString().slice(0, 10),
+        });
+      }
+    });
+    const LABEL: Partial<Record<DepartmentCode, string>> = { FINANCE: 'Finance', BACENTA: 'Bacentas', AIRPORT_STARS: 'Ushers & Airport Stars', TELE_PASTORING: 'Tele Pastoring', CHILDRENS_CHURCH: 'Children’s Church', CAMPUSES: 'Campuses', DISCIPLESHIP: 'Discipleship' };
+    const label = dept.code === DepartmentCode.CUSTOM ? dept.name : LABEL[dept.code as DepartmentCode] ?? dept.name;
+    return `${member.fullName} is now head of ${label}.${existingLogin ? '' : ` A sign-in link was sent to ${email}.`}`;
+  },
+
+  /** Administration edits a bacenta's (or campus's) name, location and meeting time. */
+  updateUnit(unitId: string, input: { name: string; locationOrInstitution: string; meetingDay: string }): FellowshipUnit {
+    const unit = dbCache.fellowshipUnits.find((u) => u.id === unitId);
+    if (!unit) throw new Error('Bacenta not found.');
+    const name = input.name.trim();
+    if (!name) throw new Error('Give the bacenta a name.');
+    const clash = dbCache.fellowshipUnits.find(
+      (u) => u.id !== unitId && u.tenantId === unit.tenantId && u.unitType === unit.unitType && u.name.trim().toLowerCase() === name.toLowerCase()
+    );
+    if (clash) throw new Error(`There is already a ${name}.`);
+    let out = unit;
+    saveDb((draft) => {
+      const u = draft.fellowshipUnits.find((x) => x.id === unitId);
+      if (!u) return;
+      u.name = name;
+      u.locationOrInstitution = input.locationOrInstitution.trim();
+      u.meetingDay = input.meetingDay.trim() || u.meetingDay;
+      out = { ...u };
+    });
+    return out;
+  },
+
+  /**
+   * Make a church member the leader of a bacenta (or campus). The old leader's login stops working;
+   * they either stay in the bacenta as a member or simply stop leading it.
+   */
+  async changeLeader(input: { tenantId: string; unitId: string; memberId: string; email?: string; oldLeader: 'MEMBER' | 'NONE' }): Promise<string> {
+    const unit = dbCache.fellowshipUnits.find((u) => u.id === input.unitId && u.tenantId === input.tenantId);
+    if (!unit) throw new Error('Bacenta not found.');
+    const isBacenta = unit.unitType === FellowshipUnitType.BACENTA;
+    const leaderRole = isBacenta ? UserRole.BACENTA_LEADER : UserRole.CAMPUS_LEADER;
+    const kind = isBacenta ? 'bacenta' : 'campus';
+    const member = dbCache.members.find((m) => m.id === input.memberId && m.tenantId === input.tenantId);
+    if (!member) throw new Error('Pick the new leader.');
+    const oldUser = unit.leaderUserId ? dbCache.users.find((u) => u.id === unit.leaderUserId) ?? null : null;
+    const existingLogin = LeadershipService.loginForMember(input.tenantId, member);
+    if (existingLogin && oldUser && existingLogin.id === oldUser.id) throw new Error(`${member.fullName} already leads ${unit.name}.`);
+    if (existingLogin && existingLogin.isActive !== false && existingLogin.role !== leaderRole) {
+      throw new Error(`${member.fullName} already signs in as ${existingLogin.role.replace(/_/g, ' ').toLowerCase()}. Pick someone else, or change their role under Team first.`);
+    }
+    if (existingLogin && dbCache.fellowshipUnits.some((u) => u.id !== unit.id && u.leaderUserId === existingLogin.id)) {
+      throw new Error(`${member.fullName} already leads another ${kind}.`);
+    }
+    const email = (input.email || '').trim().toLowerCase();
+    if (!existingLogin) {
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error(`Enter ${member.fullName}’s email so they can sign in.`);
+      const taken = dbCache.users.find((u) => u.email.toLowerCase() === email);
+      if (taken) throw new Error(`${email} already signs in as ${taken.fullName}.`);
+    }
+    const dept = DepartmentService.getDepartmentByCode(input.tenantId, isBacenta ? DepartmentCode.BACENTA : DepartmentCode.CAMPUSES);
+
+    // 1. The old leader's login stops working.
+    if (oldUser) await PlatformService.updateUser(oldUser.id, { isActive: false, fellowshipUnitId: null });
+
+    // 2. The new leader's login
+    let userId: string;
+    if (existingLogin) {
+      await PlatformService.updateUser(existingLogin.id, { role: leaderRole, fellowshipUnitId: unit.id, departmentId: dept?.id ?? null, isActive: true });
+      userId = existingLogin.id;
+    } else {
+      userId = PlatformService.createUser({
+        tenantId: input.tenantId,
+        fullName: member.fullName,
+        email,
+        phoneNumber: member.phoneNumber,
+        role: leaderRole,
+        departmentId: dept?.id ?? null,
+        fellowshipUnitId: unit.id,
+      }).id;
+    }
+
+    // 3. The bacenta itself, and who belongs to it
+    saveDb((draft) => {
+      const u = draft.fellowshipUnits.find((x) => x.id === unit.id);
+      if (u) {
+        u.leaderUserId = userId;
+        u.leaderName = member.fullName;
+        u.leaderPhone = member.phoneNumber;
+      }
+      const setUnit = (m: Member) => {
+        if (isBacenta) m.bacentaId = unit.id;
+        else m.campusId = unit.id;
+      };
+      const newM = draft.members.find((m) => m.id === member.id);
+      if (newM) setUnit(newM);
+      if (input.oldLeader === 'MEMBER' && oldUser) {
+        const oldM = draft.members.find((m) => m.tenantId === input.tenantId && samePhone(m.phoneNumber, oldUser.phoneNumber || unit.leaderPhone));
+        if (oldM) setUnit(oldM);
+      }
+    });
+    return `${member.fullName} now leads ${unit.name}.${existingLogin ? '' : ` A sign-in link was sent to ${email}.`}`;
+  },
+};
