@@ -1,3 +1,4 @@
+import { CORE_DEPT_LABEL, departmentLabel } from '@/shared/deptLook';
 import {
   AbsenteeStatus,
   DepartmentCode,
@@ -896,6 +897,33 @@ export const DepartmentService = {
     return dept;
   },
 
+  /** Administration renames a department. Saved on the server first, then kept locally. */
+  async renameDepartment(tenantId: string, departmentId: string, name: string): Promise<Department> {
+    const clean = name.trim().replace(/\s+/g, ' ');
+    if (clean.length < 2) throw new Error('Give the department a name.');
+    const dept = dbCache.departments.find((d) => d.id === departmentId && d.tenantId === tenantId);
+    if (!dept) throw new Error('Department not found.');
+    if (dbCache.departments.some((d) => d.tenantId === tenantId && d.id !== departmentId && d.name.trim().toLowerCase() === clean.toLowerCase())) {
+      throw new Error(`There’s already a department called ${clean}.`);
+    }
+    const res = await apiClient.patch<{ department: Department }>(`/departments/${departmentId}`, { name: clean }, { tenantId });
+    let out: Department = { ...dept, name: res.department?.name ?? clean };
+    saveDb((draft) => {
+      const d = draft.departments.find((x) => x.id === departmentId);
+      if (d) {
+        d.name = out.name;
+        out = { ...d };
+      }
+    });
+    return out;
+  },
+
+  /** What a built-in department is called in this church (its new name if Administration renamed it). */
+  labelForCode(tenantId: string, code: string): string {
+    const d = dbCache.departments.find((x) => x.tenantId === tenantId && x.code === code);
+    return departmentLabel(d, CORE_DEPT_LABEL[code] ?? code);
+  },
+
   getDepartments(tenantId: string): Department[] {
     return dbCache.departments.filter((d) => d.tenantId === tenantId);
   },
@@ -1586,8 +1614,7 @@ function expenseRows(list: FinanceTransaction[]) {
         status = { label: 'Reachout', kind: 'neutral' };
       }
       const dept = tx.departmentId ? dbCache.departments.find((x) => x.id === tx.departmentId) : null;
-      const DEPT_LABEL: Record<string, string> = { FINANCE: 'Finance', BACENTA: 'Bacentas', AIRPORT_STARS: 'Ushers & Airport Stars', TELE_PASTORING: 'Tele Pastoring', CHILDRENS_CHURCH: 'Children’s Church', CAMPUSES: 'Campuses', DISCIPLESHIP: 'Discipleship', ADMIN: 'Administration' };
-      const deptLabel = dept ? (dept.code && dept.code !== 'CUSTOM' ? DEPT_LABEL[dept.code] ?? dept.name : dept.name) : '';
+      const deptLabel = departmentLabel(dept);
       return { tx, status, department: deptLabel };
     });
 }
@@ -1884,15 +1911,13 @@ export const FinanceService = {
     const amt = (tx: FinanceTransaction) => Number(tx.amount || 0);
     const partners = FinanceService.buildCategoryReport(tenantId, 'PARTNERSHIP', from, to).partners;
     const partnershipIn = partners.reduce((t, p) => t + p.amount, 0);
-
-    const DEPT_LABEL: Record<string, string> = { FINANCE: 'Finance', BACENTA: 'Bacentas', AIRPORT_STARS: 'Ushers & Airport Stars', TELE_PASTORING: 'Tele Pastoring', CHILDRENS_CHURCH: 'Children’s Church', CAMPUSES: 'Campuses', DISCIPLESHIP: 'Discipleship', ADMIN: 'Administration' };
     const deptRows = new Map<string, { key: string; code: string; name: string; amount: number; count: number }>();
     inRange
       .filter((tx) => tx.type === FinanceType.INCOME && tx.category === FinanceCategory.DEPT_CONTRIBUTION)
       .forEach((tx) => {
         const dept = tx.departmentId ? dbCache.departments.find((d) => d.id === tx.departmentId) : null;
         const key = tx.departmentId || 'none';
-        const name = dept ? (dept.code && dept.code !== 'CUSTOM' ? DEPT_LABEL[dept.code] ?? dept.name : dept.name) : 'Department';
+        const name = departmentLabel(dept, 'Department');
         const row = deptRows.get(key) ?? { key, code: dept?.code ?? '', name, amount: 0, count: 0 };
         row.amount += amt(tx);
         row.count += 1;
@@ -4064,8 +4089,7 @@ export const LeadershipService = {
         });
       }
     });
-    const LABEL: Partial<Record<DepartmentCode, string>> = { FINANCE: 'Finance', BACENTA: 'Bacentas', AIRPORT_STARS: 'Ushers & Airport Stars', TELE_PASTORING: 'Tele Pastoring', CHILDRENS_CHURCH: 'Children’s Church', CAMPUSES: 'Campuses', DISCIPLESHIP: 'Discipleship' };
-    const label = dept.code === DepartmentCode.CUSTOM ? dept.name : LABEL[dept.code as DepartmentCode] ?? dept.name;
+    const label = departmentLabel(dept);
     return `${member.fullName} is now head of ${label}.${existingLogin ? '' : ` A sign-in link was sent to ${email}.`}`;
   },
 

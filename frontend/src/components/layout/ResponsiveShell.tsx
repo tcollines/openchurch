@@ -213,6 +213,32 @@ const ADMIN_DEPTS: { to: string; label: string; icon: React.ElementType; bg: str
   { to: '/discipleship/classes', label: 'Discipleship', icon: BookOpen, bg: '#ECE3F6', fg: '#55307F' },
 ];
 
+/** Built-in department behind a nav prefix or a role, so a renamed department shows its new name. */
+const CODE_BY_PREFIX: Record<string, string> = {
+  '/finance': 'FINANCE',
+  '/bacentas': 'BACENTA',
+  '/airport-stars': 'AIRPORT_STARS',
+  '/tele-pastoring': 'TELE_PASTORING',
+  '/children': 'CHILDRENS_CHURCH',
+  '/campuses': 'CAMPUSES',
+  '/discipleship': 'DISCIPLESHIP',
+};
+const codeForPath = (to: string) => Object.entries(CODE_BY_PREFIX).find(([p]) => to === p || to.startsWith(p + '/'))?.[1];
+const CODE_BY_ROLE: Partial<Record<UserRole, string>> = {
+  [UserRole.FINANCE_HOD]: 'FINANCE',
+  [UserRole.FINANCE_OFFICER]: 'FINANCE',
+  [UserRole.BACENTA_HOD]: 'BACENTA',
+  [UserRole.AIRPORT_HOD]: 'AIRPORT_STARS',
+  [UserRole.AIRPORT_MEMBER]: 'AIRPORT_STARS',
+  [UserRole.TELE_HOD]: 'TELE_PASTORING',
+  [UserRole.TELE_PASTOR]: 'TELE_PASTORING',
+  [UserRole.CHILDREN_HOD]: 'CHILDRENS_CHURCH',
+  [UserRole.CHILDREN_WORKER]: 'CHILDRENS_CHURCH',
+  [UserRole.CAMPUS_HOD]: 'CAMPUSES',
+  [UserRole.DISCIPLESHIP_HOD]: 'DISCIPLESHIP',
+  [UserRole.DISCIPLESHIP_MEMBER]: 'DISCIPLESHIP',
+};
+
 const isEnd = (to: string) => to.endsWith('/hod') || to.endsWith('/my-unit');
 
 /** Departments the church Administrator can open; `key` is also the Inspect page slug. */
@@ -263,7 +289,18 @@ export const ResponsiveShell: React.FC<{ children: React.ReactNode }> = ({ child
   // Step-by-step flows take the whole phone screen: no greeting header, no tab bar (desktop keeps the sidebar).
   const focusFlow = /^\/platform\/tenants\/new/.test(pathname);
   const showTabBar = navItems.length > 1 && !focusFlow && !subPage;
-  const deptLabel = customDept ? customDept.name : adminDept ? adminDept.label : (DEPT_LABEL[user.role] ?? ROLE_LABELS[user.role]);
+  const tid = tenant?.id ?? user.tenantId ?? '';
+  const roleCode = CODE_BY_ROLE[user.role];
+  const adminCode = adminDept ? codeForPath(adminDept.prefix) : undefined;
+  const deptLabel = customDept
+    ? customDept.name
+    : adminDept
+      ? adminCode && tid
+        ? DepartmentService.labelForCode(tid, adminCode)
+        : adminDept.label
+      : roleCode && tid
+        ? DepartmentService.labelForCode(tid, roleCode)
+        : (DEPT_LABEL[user.role] ?? ROLE_LABELS[user.role]);
 
   const signOut = () => {
     setSwitcherOpen(false);
@@ -339,7 +376,7 @@ export const ResponsiveShell: React.FC<{ children: React.ReactNode }> = ({ child
                   <span className="w-[26px] h-[26px] rounded-lg flex items-center justify-center" style={{ background: d.bg, color: d.fg }}>
                     <DIcon className="w-[15px] h-[15px]" strokeWidth={1.8} />
                   </span>
-                  {d.label}
+                  {codeForPath(d.to) && (tenant?.id ?? user.tenantId) ? DepartmentService.labelForCode(tenant?.id ?? user.tenantId ?? '', codeForPath(d.to)!) : d.label}
                 </NavLink>
               );
             })}

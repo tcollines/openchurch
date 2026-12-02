@@ -1,4 +1,5 @@
 import React from 'react';
+import { departmentLabel } from '@/shared/deptLook';
 import { useNavigate } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import { DepartmentService, requisitionAsk } from '@/services/churchService';
@@ -30,7 +31,7 @@ export const BudgetCard: React.FC<{ tenantId: string }> = ({ tenantId }) => {
   const rows = depts
     .map((d) => ({
       id: d.id,
-      label: LABEL[d.code] ?? d.name,
+      label: departmentLabel(d),
       budget: wps.filter((w) => w.departmentId === d.id).reduce((a, w) => a + Number(w.totalApproved || 0), 0),
       requested: reqs.filter((r) => r.departmentId === d.id).reduce((a, r) => a + requisitionAsk(r), 0),
     }))

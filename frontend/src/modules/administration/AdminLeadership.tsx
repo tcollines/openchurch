@@ -10,7 +10,7 @@ import {
   FinanceService,
   LeadershipService,
 } from '@/services/churchService';
-import { customDeptLook } from '@/shared/deptLook';
+import { customDeptLook, departmentLabel } from '@/shared/deptLook';
 import { DepartmentCode, FellowshipUnitType, FinanceScope, FinanceType } from '@/shared/enums';
 import { Department, FellowshipUnit, Member } from '@/shared/types';
 import { MobileSheet, SelectInput, TextInput } from '@/components/ui/FormControls';
@@ -33,7 +33,7 @@ const splitMeeting = (s: string): [string, string] => {
   return [day || 'Wednesday', (day ? s.slice(day.length) : s).trim() || '6:00 PM'];
 };
 
-const deptLabel = (d: Department) => (d.code !== DepartmentCode.CUSTOM ? DEPT_LOOK[d.code]?.label ?? d.name : d.name);
+const deptLabel = (d: Department) => departmentLabel(d);
 const DeptTile: React.FC<{ d: Department }> = ({ d }) => {
   if (d.code === DepartmentCode.CUSTOM) {
     const look = customDeptLook(d);
@@ -590,4 +590,138 @@ export const AdminBacentaPage: React.FC = () => {
       )}
     </>
   );
+};
+
+/* ── Department overview → edit name & head ────────────────── */
+
+export const EditDepartmentSheet: React.FC<{ dept: Department; onClose: () => void; onSaved: (msg: string) => void; onChangeHead: () => void }> = ({ dept, onClose, onSaved, onChangeHead }) => {
+  const { activeTenantId } = useAuth();
+  const head = LeadershipService.getHead(activeTenantId, dept);
+  const label = deptLabel(dept);
+  const [name, setName] = useState(label);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async () => {
+    const clean = name.trim();
+    if (clean === label) return onClose();
+    setBusy(true);
+    setError('');
+    try {
+      await DepartmentService.renameDepartment(activeTenantId, dept.id, clean);
+      onSaved(`Renamed to ${clean}. It shows in menus, reports and the department’s own screens.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not rename the department.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <MobileSheet open onClose={onClose} title="Edit department" subtitle={`${label} · changes show for everyone in the church`}>
+      <div className="flex flex-col gap-4">
+        <TextInput label="Department name" value={name} onChange={setName} required helperText="Shows in menus, reports and the department’s own screens." />
+        <div className="flex flex-col gap-1.5">
+          <span className="oc-label">Head of department</span>
+          <button type="button" onClick={onChangeHead} className="flex items-center gap-3 px-3 py-2.5 rounded-2xl border-[1.5px] border-church-line text-left">
+            <Avatar name={head?.name || '?'} />
+            <span className="flex-1 min-w-0 flex flex-col">
+              <span className="text-[15px] font-semibold truncate">{head?.name || 'No head yet'}</span>
+              <span className="oc-sub truncate">{head ? `Signs in as head of ${label}` : 'Pick who leads this department'}</span>
+            </span>
+            <span className="text-sm font-semibold text-church-pos">{head ? 'Change' : 'Assign'}</span>
+          </button>
+        </div>
+        {error && <p role="alert" className="m-0 text-sm font-semibold text-church-neg">{error}</p>}
+        <button type="button" disabled={busy || name.trim().length < 2} onClick={save} className="oc-btn-primary w-full !h-14 !text-base disabled:opacity-50">
+          <Check className="w-5 h-5" /> {busy ? 'Saving…' : 'Save changes'}
+        </button>
+      </div>
+    </MobileSheet>
+  );
+};
+
+/** Head of department card + Edit, for the department overview (Inspect). */
+export const useDepartmentEditing = (dept: Department | null) => {
+  const { activeTenantId } = useAuth();
+  const [editOpen, setEditOpen] = useState(false);
+  const [headOpen, setHeadOpen] = useState(false);
+  const [notice, setNotice] = useState('');
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flash = (m: string) => {
+    setNotice(m);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setNotice(''), 5000);
+  };
+  const head = dept ? LeadershipService.getHead(activeTenantId, dept) : null;
+  const phone = (head?.user?.phoneNumber || head?.member?.phoneNumber || '').replace(/\s/g, '');
+  const editButton = dept ? (
+    <SmallBtn onClick={() => setEditOpen(true)}>
+      <Pencil className="w-4 h-4" /> Edit
+    </SmallBtn>
+  ) : null;
+  const headCard = dept ? (
+    <Card>
+      <div className="flex justify-between items-center gap-3">
+        <h2 className="oc-h2">Head of department</h2>
+        <SmallBtn onClick={() => setHeadOpen(true)}>{head ? 'Change' : 'Assign'}</SmallBtn>
+      </div>
+      {head ? (
+        <div className="flex items-center gap-3">
+          <Avatar name={head.name} size={44} />
+          <span className="flex-1 min-w-0 flex flex-col">
+            <span className="text-base font-semibold truncate">{head.name}</span>
+            <span className="oc-sub truncate">{head.user ? `Signs in as head of ${deptLabel(dept)}` : 'Head on the team list · no login yet'}</span>
+          </span>
+          {phone && (
+            <span className="flex gap-1.5 shrink-0">
+              <a href={`tel:${phone}`} aria-label={`Call ${head.name}`} className="oc-press w-10 h-10 rounded-xl bg-[#F2F3EF] flex items-center justify-center">
+                <Phone className="w-[18px] h-[18px]" />
+              </a>
+              <a href={`https://wa.me/${phone.replace(/^\+/, '')}`} target="_blank" rel="noreferrer" aria-label={`WhatsApp ${head.name}`} className="oc-press w-10 h-10 rounded-xl bg-[#E3F1D4] text-[#2F5D10] flex items-center justify-center">
+                <MessageCircle className="w-[18px] h-[18px]" />
+              </a>
+            </span>
+          )}
+        </div>
+      ) : (
+        <p className="oc-sub m-0">No head yet. Assign someone to lead {deptLabel(dept)}.</p>
+      )}
+    </Card>
+  ) : null;
+  const banner = notice ? (
+    <div role="status" className="flex items-center gap-2.5 px-3.5 py-3 rounded-2xl bg-church-forest text-white">
+      <span className="w-[26px] h-[26px] rounded-full bg-church-lime text-church-forest flex items-center justify-center shrink-0">
+        <Check className="w-4 h-4" strokeWidth={3} />
+      </span>
+      <span className="text-sm font-semibold">{notice}</span>
+    </div>
+  ) : null;
+  const sheets = dept ? (
+    <>
+      {editOpen && (
+        <EditDepartmentSheet
+          dept={dept}
+          onClose={() => setEditOpen(false)}
+          onSaved={(m) => {
+            setEditOpen(false);
+            flash(m);
+          }}
+          onChangeHead={() => {
+            setEditOpen(false);
+            setHeadOpen(true);
+          }}
+        />
+      )}
+      {headOpen && (
+        <ChangeHeadSheet
+          dept={dept}
+          onClose={() => setHeadOpen(false)}
+          onDone={(m) => {
+            setHeadOpen(false);
+            flash(m);
+          }}
+        />
+      )}
+    </>
+  ) : null;
+  return { editButton, headCard, banner, sheets };
 };

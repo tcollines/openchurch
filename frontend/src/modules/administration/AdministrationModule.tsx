@@ -92,7 +92,7 @@ import { SoulsSummaryCard } from '@/modules/tele-pastoring/SoulsWon';
 import { RejectSheet } from './RejectSheet';
 import { BudgetCard } from './BudgetCard';
 import { AddDepartmentSheet } from './AddDepartmentSheet';
-import { customDeptLook } from '@/shared/deptLook';
+import { customDeptLook, departmentLabel } from '@/shared/deptLook';
 import { churchContributions, churchRequests, ChurchProfilePage, ContributionsPage, InspectDepartmentPage, RequestsPage, teamAttendance, TeamAttendancePage } from './AdminTools';
 
 /* ── shared bits ─────────────────────────────────────────────── */
@@ -158,7 +158,7 @@ const AdminOverviewTab: React.FC = () => {
   const waiting = pendingReqs.length + pendingWps.length;
   const deptName = (id: string) => {
     const d = departments.find((x) => x.id === id);
-    return d ? DEPT_SHORT[d.code] ?? d.name : '';
+    return departmentLabel(d);
   };
 
   // Church money = partnership + bacenta money Finance confirmed. Tithe and offertory aren't shown here.
@@ -292,7 +292,7 @@ const AdminOverviewTab: React.FC = () => {
               className="oc-press text-left flex flex-col gap-3 p-4 rounded-[20px] bg-white"
             >
               <Tile icon={m.icon} tone={m.tone} size={36} />
-              <span className="text-[15px] font-semibold">{DEPT_SHORT[code]}</span>
+              <span className="text-[15px] font-semibold">{DepartmentService.labelForCode(activeTenantId, code)}</span>
             </button>
           );
         })}
@@ -386,7 +386,7 @@ const AdminApprovalsView: React.FC = () => {
   const doneWps = workplans.filter((w) => w.status !== WorkflowStatus.SUBMITTED && w.status !== WorkflowStatus.DRAFT);
   const deptName = (id: string) => {
     const d = departments.find((x) => x.id === id);
-    return d ? DEPT_SHORT[d.code] ?? d.name : '';
+    return departmentLabel(d);
   };
   const statusBadge = (st: string) =>
     st === 'APPROVED' ? (
@@ -943,7 +943,7 @@ const AdminFinanceOversightTab: React.FC = () => {
                   ? tx.category === FinanceCategory.PARTNERSHIP
                     ? 'Partnership'
                     : 'Bacenta money · received by Finance'
-                  : `${dept ? DEPT_SHORT[dept.code] ?? dept.name : catLabel(tx.category)} · from church money`;
+                  : `${dept ? departmentLabel(dept) : catLabel(tx.category)} · from church money`;
                 return (
                   <Row
                     key={tx.id}
@@ -1088,7 +1088,7 @@ const AdminServingMembersTab: React.FC = () => {
           { value: 'ALL', label: 'All', count: serving.length + tenantUsers.filter((u) => !linkedLoginIds.has(u.id)).length },
           ...deptsWithPeople.map((d) => ({
             value: d.id,
-            label: DEPT_SHORT[d.code] ?? d.name,
+            label: departmentLabel(d),
             count:
               serving.filter((sm) => sm.departmentId === d.id).length +
               tenantUsers.filter((u) => !linkedLoginIds.has(u.id) && u.departmentId === d.id).length,
@@ -1120,7 +1120,7 @@ const AdminServingMembersTab: React.FC = () => {
                       <span className="flex items-center gap-1.5 min-w-0">
                         <span className="w-2 h-2 rounded-full shrink-0" style={{ background: meta?.dot ?? '#5C655E' }} />
                         <span className="truncate">
-                          {d ? DEPT_SHORT[d.code] ?? d.name : ''}
+                          {departmentLabel(d)}
                           <span className="hidden sm:inline">
                             {' '}
                             · {attended} of {services.length} services{login ? ` · ${login.email}` : ''}

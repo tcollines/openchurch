@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { departmentLabel } from '@/shared/deptLook';
 import { Check, ChevronRight, ClipboardCheck, Coins, HeartHandshake, MessageCircle, Send, Smartphone, X } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useChurchStoreRefresh } from '@/hooks/useChurchStoreRefresh';
@@ -212,7 +213,7 @@ export const FinanceApprovalsView: React.FC = () => {
   const depts = DepartmentService.getDepartments(activeTenantId);
   const deptName = (id: string) => {
     const d = depts.find((x) => x.id === id);
-    return d ? LABEL[d.code] ?? d.name : 'Department';
+    return departmentLabel(d, 'Department');
   };
   const reqs = DepartmentService.getRequisitions(activeTenantId);
   const toPay = reqs.filter((r) => r.status === RequisitionStatus.APPROVED && requisitionAsk(r) - r.amountPaid > 0);

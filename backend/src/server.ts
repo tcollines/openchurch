@@ -1977,6 +1977,38 @@ const slugify = (s: string) =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 60);
 
+// Administration renames a department (core or the church's own).
+app.patch('/api/departments/:id', requireTenantAuth, async (req: TenantRequest, res) => {
+  const tenantId = resolveTargetTenantId(req);
+  if (!tenantId || (req.userRole !== 'ADMIN' && req.userRole !== 'PLATFORM_ADMIN')) {
+    res.status(403).json({ error: 'Only the church Administrator can rename departments' });
+    return;
+  }
+  try {
+    const id = String(req.params.id || '');
+    const dept = await prisma.department.findFirst({ where: { id, tenantId } });
+    if (!dept) {
+      res.status(404).json({ error: 'Department not found' });
+      return;
+    }
+    const clean = String((req.body as { name?: string })?.name ?? '').trim().replace(/\s+/g, ' ');
+    if (clean.length < 2 || clean.length > 60) {
+      res.status(400).json({ error: 'Give the department a name (2 to 60 letters).' });
+      return;
+    }
+    const others = await prisma.department.findMany({ where: { tenantId, NOT: { id } }, select: { name: true } });
+    if (others.some((d) => d.name.trim().toLowerCase() === clean.toLowerCase())) {
+      res.status(409).json({ error: `There’s already a department called ${clean}.` });
+      return;
+    }
+    const department = await prisma.department.update({ where: { id }, data: { name: clean } });
+    res.json({ department });
+  } catch (error) {
+    console.error('Rename department failed', error);
+    res.status(500).json({ error: 'Could not rename the department' });
+  }
+});
+
 app.post('/api/departments', requireTenantAuth, async (req: TenantRequest, res) => {
   const tenantId = resolveTargetTenantId(req);
   if (!tenantId || (req.userRole !== 'ADMIN' && req.userRole !== 'PLATFORM_ADMIN')) {

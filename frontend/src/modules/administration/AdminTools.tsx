@@ -22,10 +22,11 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useChurchStoreRefresh } from '@/hooks/useChurchStoreRefresh';
 import { DepartmentService, readStore, requisitionAsk } from '@/services/churchService';
-import { customDeptLook } from '@/shared/deptLook';
+import { customDeptLook, departmentLabel } from '@/shared/deptLook';
 import { DepartmentCode, RequisitionStatus, WorkflowStatus } from '@/shared/enums';
 import { Avatar, Badge, BadgeKind, Card, Chips, EmptyState, ListCard, MiniBar, num, PageHeader, Row, Stats, Tile, TileTone } from '@/components/ui/kit';
 import { BackRow } from '@/modules/platform/CouncilPages';
+import { useDepartmentEditing } from './AdminLeadership';
 import { EditTeamMemberSheet, TeamEditTarget } from '@/components/EditPeopleSheets';
 import { EditStep } from '@/modules/setup/SetupPage';
 import { Activity, DEPT_DASHBOARD, INSPECT_KEYS, inspectDepartment } from './insights';
@@ -99,10 +100,14 @@ export const InspectDepartmentPage: React.FC = () => {
   // Core departments use a short key (bacentas, finance…); a church's own departments use their id.
   const custom = INSPECT_KEYS[key] ? null : DepartmentService.getDepartmentById(key);
   const code = INSPECT_KEYS[key] ?? (custom && custom.tenantId === tenant?.id ? DepartmentCode.CUSTOM : undefined);
+  const deptRecord = custom ?? (tenant && code && code !== DepartmentCode.CUSTOM ? DepartmentService.getDepartmentByCode(tenant.id, code) : null);
+  const editing = useDepartmentEditing(code === DepartmentCode.ADMIN ? null : deptRecord);
   if (!code) return <Navigate to="/admin/overview" replace />;
   const d = tenant ? inspectDepartment(tenant.id, code, custom?.id) : null;
   const cl = custom ? customDeptLook(custom) : null;
-  const look = cl ? { icon: cl.icon, tone: 'neutral' as TileTone, label: custom!.name, colors: [cl.bg, cl.fg] as [string, string] } : { ...DEPT_LOOK[code], colors: undefined };
+  const look = cl
+    ? { icon: cl.icon, tone: 'neutral' as TileTone, label: custom!.name, colors: [cl.bg, cl.fg] as [string, string] }
+    : { ...DEPT_LOOK[code], label: tenant ? DepartmentService.labelForCode(tenant.id, code) : DEPT_LOOK[code]?.label, colors: undefined };
   const back = <BackRow label="Overview" onClick={() => navigate('/admin/overview')} />;
   if (!d) {
     return (
@@ -247,18 +252,21 @@ export const InspectDepartmentPage: React.FC = () => {
   return (
     <>
       {back}
+      {editing.banner}
       <div className="flex items-center gap-3">
         <Tile icon={look.icon} tone={look.tone} colors={look.colors} size={52} />
         <span className="flex-1 min-w-0 flex flex-col gap-0.5">
           <span className="font-display text-2xl md:text-[30px] leading-[1.15] font-bold tracking-[-0.015em]">{look.label}</span>
           <span className="oc-sub">
-            {d.team} serving{d.head ? ` · head: ${d.head}` : ''} · inspect only
+            {d.team} serving{d.head ? ` · head: ${d.head}` : ''}
           </span>
         </span>
+        {editing.editButton}
         <button type="button" onClick={open} className="hidden md:inline-flex oc-btn-ghost">
           <ArrowRight className="w-5 h-5" /> Open dashboard
         </button>
       </div>
+      <div className="md:hidden">{editing.headCard}</div>
       {summary}
       <div className="md:hidden flex flex-col gap-4">
         {attendance}
@@ -275,10 +283,12 @@ export const InspectDepartmentPage: React.FC = () => {
           {activity}
         </div>
         <div className="flex-[2] min-w-0 flex flex-col gap-4">
+          {editing.headCard}
           {money}
           {people}
         </div>
       </div>
+      {editing.sheets}
     </>
   );
 };
@@ -509,7 +519,7 @@ export const ContributionsPage: React.FC = () => {
       <div className="divide-y divide-church-line">
         {byDept.map(({ d, total: t, gave, size }) => {
           const cl = d.code === DepartmentCode.CUSTOM ? customDeptLook(d) : null;
-          const look = cl ? { icon: cl.icon, tone: 'neutral' as TileTone, label: d.name } : DEPT_LOOK[d.code] ?? DEPT_LOOK[DepartmentCode.ADMIN];
+          const look = cl ? { icon: cl.icon, tone: 'neutral' as TileTone, label: d.name } : { ...(DEPT_LOOK[d.code] ?? DEPT_LOOK[DepartmentCode.ADMIN]), label: departmentLabel(d) };
           return (
             <div key={d.id} className="flex items-center gap-3 py-3">
               <Tile icon={look.icon} tone={look.tone} colors={cl ? [cl.bg, cl.fg] : undefined} />

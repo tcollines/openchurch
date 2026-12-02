@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom';
+import { departmentLabel } from '@/shared/deptLook';
 import React, { useState } from 'react';
 import {
   Bell,
@@ -333,7 +334,7 @@ export const HodMoreTab: React.FC<{ departmentCode: DepartmentCode; /** For a ch
   const pendingReqs = requisitions.filter((r) => String(r.status).startsWith('PENDING')).length;
   const latestWp = workplans[0];
   const budgetPct = totalBudgetApproved ? Math.min(100, (totalReqPaid / totalBudgetApproved) * 100) : 0;
-  const deptName = DEPT_SHORT[departmentCode] ?? department?.name ?? departmentCode;
+  const deptName = department ? departmentLabel(department) : DEPT_SHORT[departmentCode] ?? departmentCode;
   const extras = DEPT_EXTRAS[departmentCode] ?? [];
   const allTx = departmentCode === DepartmentCode.FINANCE ? FinanceService.getTransactions(activeTenantId) : [];
   const finIn = allTx.filter((t) => t.type === FinanceType.INCOME).reduce((a, t) => a + t.amount, 0);

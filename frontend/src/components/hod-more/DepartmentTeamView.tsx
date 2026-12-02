@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { departmentLabel } from '@/shared/deptLook';
 import { CalendarDays, Check, ChevronLeft, KeyRound, Mail, Pencil, Plus, Search, UserPlus } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useChurchStoreRefresh } from '@/hooks/useChurchStoreRefresh';
@@ -59,7 +60,7 @@ export const DepartmentTeamView: React.FC<{ departmentCode: DepartmentCode; depa
   useChurchStoreRefresh();
   const { user, activeTenantId } = useAuth();
   const dept = departmentId ? DepartmentService.getDepartmentById(departmentId) : DepartmentService.getDepartmentByCode(activeTenantId, departmentCode);
-  const deptName = DEPT_SHORT[departmentCode] ?? dept?.name ?? '';
+  const deptName = dept ? departmentLabel(dept) : DEPT_SHORT[departmentCode] ?? '';
 
   const services = AttendanceAndMemberService.getServices(activeTenantId);
   const members = AttendanceAndMemberService.getMembers(activeTenantId);
@@ -226,7 +227,7 @@ export const DepartmentTeamView: React.FC<{ departmentCode: DepartmentCode; depa
             const here = serving.some((s) => s.memberId === m.id);
             const elsewhere = allServing
               .filter((s) => s.memberId === m.id && s.departmentId !== dept?.id)
-              .map((s) => DEPT_SHORT[departments.find((d) => d.id === s.departmentId)?.code ?? ''] ?? '')
+              .map((s) => departmentLabel(departments.find((d) => d.id === s.departmentId)))
               .filter(Boolean);
             const on = selectedId === m.id;
             return (
