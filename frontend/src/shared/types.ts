@@ -102,6 +102,9 @@ export interface Member {
   /** Kept on this device when someone is taken off the member list. */
   removedReason?: string;
   removedAt?: string;
+  /** Birthday — day (1–31) and month (1–12) only, for the end-of-month celebration. */
+  birthDay?: number | null;
+  birthMonth?: number | null;
 }
 
 export interface Child {
@@ -265,6 +268,9 @@ export interface FinanceTransaction {
   transactionDate: string;
   recordedBy: string | null;
   createdAt: string;
+  /** Other income only: CONTRIBUTIONS | FUNDRAISING | DONATION | OTHER. The purpose goes in description. */
+  incomeSource?: string | null;
+  receivedFrom?: string;
 }
 
 export interface FellowshipUnit {
@@ -480,4 +486,17 @@ export interface DiscipleshipSettings {
   tenantId: string;
   classesToComplete: number;
   updatedAt: string;
+}
+
+/** BENMP — a church partnership banked separately, recorded per member by Tele Pastoring. */
+export interface BenmpPayment {
+  id: string;
+  tenantId: string;
+  memberId: string;
+  amount: number;
+  paidOn: string; // YYYY-MM-DD
+  paymentMethod: string;
+  note: string;
+  recordedBy: string | null;
+  createdAt: string;
 }

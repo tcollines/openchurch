@@ -71,6 +71,7 @@ import {
   TextAreaInput,
 } from '@/components/ui/FormControls';
 import { HodMoreTab } from '@/components/hod-more/HodMoreTab';
+import { BenmpMemberPage, BenmpPage, BirthdayBanner, BirthdaysPage } from './BenmpAndBirthdays';
 import { SoulWonTab } from './SoulsWon';
 import { FirstTimersView, FollowupSwitch, MemberFilterForm, MemberFilters, NO_FILTERS, activeFilterLabels } from './FirstTimers';
 
@@ -645,6 +646,7 @@ const TeleMembersDashboardView: React.FC = () => {
   return (
     <>
       <PageHeader title="Members" subtitle="Attendance and pastoral history for every member." />
+      <BirthdayBanner />
       <div className="grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)] gap-4 lg:gap-5 items-start">
       <Card className="hidden lg:flex !gap-4 lg:sticky lg:top-6">
         <span className="font-display text-[17px] font-bold">Filters</span>
@@ -775,6 +777,9 @@ export const TelePastoringModule: React.FC = () => {
       <Route path="souls" element={<SoulsFourWeekTrackerView />} />
       <Route path="first-timers" element={<FirstTimersView />} />
       <Route path="members" element={<TeleMembersDashboardView />} />
+      <Route path="benmp" element={<BenmpPage />} />
+      <Route path="benmp/:memberId" element={<BenmpMemberPage />} />
+      <Route path="birthdays" element={<BirthdaysPage />} />
       <Route
         path="more"
         element={

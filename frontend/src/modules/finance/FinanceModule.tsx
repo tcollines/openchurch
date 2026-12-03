@@ -1,6 +1,7 @@
 import { FinanceApprovalsView } from './FinanceApprovals';
 import { FinanceReportView, ReportOptions, reportPath } from './FinanceReport';
 import { RecordPartnershipSheet } from './RecordPartnership';
+import { CollectionsSwitch, OtherIncomeView } from './OtherIncome';
 import React, { useState } from 'react';
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import {
@@ -22,6 +23,7 @@ import {
   DepartmentService,
   FinanceService,
   requisitionAsk,
+  isPoolService,
 } from '@/services/churchService';
 import {
   DepartmentCode,
@@ -79,6 +81,8 @@ type ServiceIncomeCat =
 
 const OUTSIDE_SERVICE_VALUE = '__OUTSIDE_SERVICE__';
 
+const SERVICE_KIND: Record<string, string> = { SUNDAY: 'Sunday', MIDWEEK: 'Midweek', SPECIAL: 'Special' };
+
 const ServiceCollectionsView: React.FC = () => {
   useChurchStoreRefresh();
   const { user, tenant, activeTenantId } = useAuth();
@@ -120,6 +124,7 @@ const ServiceCollectionsView: React.FC = () => {
 
   const activeServiceId = serviceId || services[0]?.id || '';
   const activeService = services.find((s) => s.id === activeServiceId) ?? null;
+  const activePool = isPoolService(activeService?.id);
 
   // Resolve which service the entry form is currently targeting
   const selectedEntryServiceId =
@@ -364,7 +369,8 @@ const ServiceCollectionsView: React.FC = () => {
 
       {category !== FinanceCategory.PARTNERSHIP && (
         <span className="oc-sub -mb-1">
-          Enter the {category === FinanceCategory.TITHE ? 'total tithe' : 'total offertory'} for this service as one entry. It isn’t church money to spend.
+          Enter the {category === FinanceCategory.TITHE ? 'total tithe' : 'total offertory'} for this service as one entry.{' '}
+          {isPoolService(formServiceId || activeServiceId) ? 'It goes to the church pool for spending.' : 'Sunday tithe and offertory are recorded only.'}
         </span>
       )}
 
@@ -400,8 +406,8 @@ const ServiceCollectionsView: React.FC = () => {
   return (
     <>
       <PageHeader
-        title="Service collections"
-        subtitle="Tithe and offertory are one total per service. Partnership is recorded per partner — any day, from Partners."
+        title="Collections"
+        subtitle="Service collections, and other income like contributions and fundraising."
         actions={
           <button
             type="button"
@@ -415,13 +421,14 @@ const ServiceCollectionsView: React.FC = () => {
           </button>
         }
       />
+      <CollectionsSwitch active="services" />
       <Columns
         main={
           <>
             {services.length > 0 ? (
               <PickerRow
                 icon={CalendarDays}
-                label="Selected service"
+                label={activeService ? `Service · ${SERVICE_KIND[activeService.category] ?? 'Sunday'}` : 'Selected service'}
                 value={activeServiceId}
                 onChange={(v) => {
                   setServiceId(v);
@@ -457,17 +464,19 @@ const ServiceCollectionsView: React.FC = () => {
               title={<span className="tabular-nums">{num(grand)}</span>}
             >
               <div className="flex flex-col gap-2 lg:gap-0 [&>div]:max-lg:rounded-[14px] [&>div]:max-lg:bg-white/[0.07] [&>div]:max-lg:px-3 [&>div]:max-lg:border-0">
-                <DarkRow icon={Coins} title="Offertory" sub="One total · not church money" value={num(offertoryTotal)} />
-                <DarkRow icon={Wallet} title="Tithe" sub="One total · not church money" value={num(titheTotal)} />
+                <DarkRow icon={Coins} title="Offertory" sub={activePool ? 'One total · church pool' : 'Sunday · recorded only'} value={num(offertoryTotal)} />
+                <DarkRow icon={Wallet} title="Tithe" sub={activePool ? 'One total · church pool' : 'Sunday · recorded only'} value={num(titheTotal)} />
                 <DarkRow
                   icon={HeartHandshake}
                   title="Partnership"
-                  sub={`${partnersOnService} partner${partnersOnService === 1 ? '' : 's'} · church money`}
+                  sub={`${partnersOnService} partner${partnersOnService === 1 ? '' : 's'} · church pool`}
                   value={num(partnershipTotal)}
                 />
               </div>
               <span className="text-[13px] leading-snug text-church-mist">
-                Tithe and offertory are recorded as one total each. Only partnership (and confirmed bacenta money) is church money to spend.
+                {activePool
+                  ? 'Midweek and special services go to the church pool for spending. Sunday tithe and offertory are recorded only.'
+                  : 'Sunday tithe and offertory are recorded only. Midweek and special services go to the church pool for spending.'}
               </span>
               <button
                 type="button"
@@ -926,7 +935,7 @@ const OutflowsAndRemittancesView: React.FC = () => {
     <>
       <PageHeader
         title="Expenses & payouts"
-        subtitle="Expenses are paid from church money: partnership and bacenta money. Tithe and offertory are never spent."
+        subtitle="Expenses are paid from the church pool: partnership, bacenta money, midweek & special services and other income. Sunday tithe and offertory are never spent."
         actions={
           <button type="button" onClick={() => setExpenseOpen(true)} className="oc-btn-dark">
             <Plus className="w-[18px] h-[18px] text-church-lime" /> Record expense
@@ -1016,13 +1025,13 @@ const OutflowsAndRemittancesView: React.FC = () => {
             <DarkStats
               items={[
                 { label: 'Partnership in', value: num(pos.partnershipIn), accent: true },
-                { label: 'Bacenta money', value: num(pos.bacentaIn), accent: true },
+                { label: 'Other pool money', value: num(pos.bacentaIn + pos.poolServiceIn + pos.otherIn), accent: true },
                 { label: 'Spent', value: num(spent) },
               ]}
             />
             <DarkStats items={[{ label: 'Awaiting payout', value: num(awaiting) }]} />
             <span className="text-[13px] leading-snug text-church-mist">
-              Tithe and offertory are service totals and are never spent.
+              Other pool money: bacentas, midweek &amp; special services and other income. Sunday tithe and offertory are never spent.
             </span>
           </DarkCard>
         }
@@ -1103,6 +1112,7 @@ export const FinanceModule: React.FC = () => {
   return (
     <Routes>
       <Route path="collections" element={<ServiceCollectionsView />} />
+      <Route path="income" element={<OtherIncomeView />} />
       <Route path="partners" element={<PartnerRegisterView />} />
       <Route path="partners/report" element={<FinanceReportView />} />
       <Route path="approvals" element={<FinanceApprovalsView />} />

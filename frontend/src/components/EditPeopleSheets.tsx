@@ -1,3 +1,4 @@
+import { BirthdayInput } from '@/components/BirthdayInput';
 import React, { useEffect, useState } from 'react';
 import { Check, KeyRound, Mail, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
@@ -28,6 +29,7 @@ export const EditMemberSheet: React.FC<{
   const [bacentaId, setBacentaId] = useState('');
   const [campusId, setCampusId] = useState('');
   const [isFirstTimer, setIsFirstTimer] = useState(false);
+  const [bday, setBday] = useState<{ d: number | null; m: number | null }>({ d: null, m: null });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -40,6 +42,7 @@ export const EditMemberSheet: React.FC<{
     setBacentaId(member.bacentaId || '');
     setCampusId(member.campusId || '');
     setIsFirstTimer(Boolean(member.isFirstTimer));
+    setBday({ d: member.birthDay ?? null, m: member.birthMonth ?? null });
     setError('');
   }, [member]);
 
@@ -65,6 +68,8 @@ export const EditMemberSheet: React.FC<{
         bacentaId: bacentaId || null,
         campusId: campusId || null,
         isFirstTimer,
+        birthDay: bday.d,
+        birthMonth: bday.m,
       });
       onSaved?.(updated);
       onClose();
@@ -122,6 +127,8 @@ export const EditMemberSheet: React.FC<{
             placeholder="e.g. Ntinda"
           />
         </div>
+
+        <BirthdayInput day={bday.d} month={bday.m} onChange={(d, m) => setBday({ d, m })} />
 
         <SelectInput
           label="Bacenta"

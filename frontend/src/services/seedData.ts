@@ -27,6 +27,7 @@ import {
   DiscipleshipCourse,
   DiscipleshipLesson,
   FirstTimerFollowup,
+  BenmpPayment,
   TeleReachout,
   Tenant,
   User,
@@ -65,6 +66,7 @@ export interface OpenChurchDatabase {
   discipleshipCourses: DiscipleshipCourse[];
   discipleshipLessons: DiscipleshipLesson[];
   firstTimerFollowups: FirstTimerFollowup[];
+  benmpPayments: BenmpPayment[];
 }
 
 export const createDepartmentsForTenant = (tenantId: string): Department[] => [
@@ -171,5 +173,6 @@ export const buildInitialSeedDatabase = (): OpenChurchDatabase => ({
   discipleshipCourses: [],
   discipleshipLessons: [],
   firstTimerFollowups: [],
+  benmpPayments: [],
   subscriptionPayments: [],
 });

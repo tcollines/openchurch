@@ -1059,6 +1059,7 @@ app.get('/api/bootstrap', requireTenantAuth, async (req: TenantRequest, res) => 
       discipleshipCourses,
       discipleshipLessons,
       firstTimerFollowups,
+      benmpPayments,
     ] = await Promise.all([
       isPlatform
         ? prisma.tenant.findMany({ orderBy: { name: 'asc' } })
@@ -1110,6 +1111,7 @@ app.get('/api/bootstrap', requireTenantAuth, async (req: TenantRequest, res) => 
       prisma.discipleshipCourse.findMany({ where: tenantFilter, orderBy: { createdAt: 'asc' } }),
       prisma.discipleshipLesson.findMany({ where: tenantFilter, orderBy: [{ courseId: 'asc' }, { position: 'asc' }] }),
       prisma.firstTimerFollowup.findMany({ where: tenantFilter }),
+      prisma.benmpPayment.findMany({ where: tenantFilter, orderBy: { paidOn: 'desc' } }),
     ]);
 
     const requisitions = requisitionsRaw.map((r) => ({
@@ -1158,6 +1160,7 @@ app.get('/api/bootstrap', requireTenantAuth, async (req: TenantRequest, res) => 
       discipleshipCourses,
       discipleshipLessons,
       firstTimerFollowups,
+      benmpPayments,
     });
   } catch (err: unknown) {
     res.status(500).json({
@@ -1755,6 +1758,7 @@ app.post('/api/admin/reset-church-data', requireTenantAuth, async (req: TenantRe
       prisma.discipleshipLesson.deleteMany(t),
       prisma.discipleshipCourse.deleteMany(t),
       prisma.firstTimerFollowup.deleteMany(t),
+      prisma.benmpPayment.deleteMany(t),
       prisma.requisitionAccountability.deleteMany(t),
       prisma.soulFollowupWeek.deleteMany(t),
       prisma.soulWon.deleteMany(t),
@@ -2310,6 +2314,15 @@ const CLIENT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]
 const asClientUuid = (val: unknown): string | undefined =>
   typeof val === 'string' && CLIENT_UUID_RE.test(val.trim()) ? val.trim() : undefined;
 
+/** Birthday is day + month only. Both or neither; anything invalid is dropped. */
+const birthdayFields = (body: { birthDay?: unknown; birthMonth?: unknown }) => {
+  if (body.birthDay === undefined && body.birthMonth === undefined) return {};
+  const d = Number(body.birthDay);
+  const m = Number(body.birthMonth);
+  const ok = Number.isInteger(d) && Number.isInteger(m) && m >= 1 && m <= 12 && d >= 1 && d <= new Date(2024, m, 0).getDate();
+  return ok ? { birthDay: d, birthMonth: m } : { birthDay: null, birthMonth: null };
+};
+
 app.post('/api/members', requireTenantAuth, async (req: TenantRequest, res) => {
   const tenantId = resolveTargetTenantId(req);
   if (!tenantId) {
@@ -2331,6 +2344,7 @@ app.post('/api/members', requireTenantAuth, async (req: TenantRequest, res) => {
       campusId: asClientUuid(campusId) || null,
       isFirstTimer: Boolean(isFirstTimer),
       joinedAt: new Date().toISOString().slice(0, 10),
+      ...birthdayFields(req.body || {}),
     },
   });
   res.status(201).json({ data: member });
@@ -2374,6 +2388,7 @@ app.patch('/api/members/:id', requireTenantAuth, async (req: TenantRequest, res)
         ...(bacentaId !== undefined ? { bacentaId: asClientUuid(bacentaId) || null } : {}),
         ...(campusId !== undefined ? { campusId: asClientUuid(campusId) || null } : {}),
         ...(isFirstTimer !== undefined ? { isFirstTimer: Boolean(isFirstTimer) } : {}),
+        ...birthdayFields(req.body || {}),
       },
     });
 
@@ -2655,23 +2670,40 @@ app.post('/api/finance/expenses', requireTenantAuth, async (req: TenantRequest, 
   const cleanDeptId = asClientUuid(departmentId) || null;
   const cleanReqId = asClientUuid(requisitionId) || null;
 
-  // The church spends partnership and confirmed bacenta money only — tithe and offertory are never spent.
-  const [partIn, unitIn, spentSoFar] = await Promise.all([
+  // The church pool: partnership, confirmed bacenta money, midweek & special service collections and
+  // other income. Sunday tithe and offertory are recorded only and never spent.
+  const [partIn, unitIn, poolServiceIn, otherIn, spentSoFar] = await Promise.all([
     prisma.financeTransaction.aggregate({ where: { tenantId, type: 'INCOME', category: 'PARTNERSHIP' }, _sum: { amount: true } }),
     prisma.financeTransaction.aggregate({
       where: { tenantId, type: 'INCOME', sourceScope: { in: ['BACENTA_MEETING', 'CAMPUS_MEETING'] }, receiptStatus: 'RECEIVED' },
       _sum: { amount: true },
     }),
+    prisma.financeTransaction.aggregate({
+      where: {
+        tenantId,
+        type: 'INCOME',
+        category: { in: ['OFFERTORY', 'TITHE'] },
+        sourceScope: 'SERVICE',
+        service: { category: { in: ['MIDWEEK', 'SPECIAL'] } },
+      },
+      _sum: { amount: true },
+    }),
+    prisma.financeTransaction.aggregate({ where: { tenantId, type: 'INCOME', category: 'OTHER_INCOME' }, _sum: { amount: true } }),
     prisma.financeTransaction.aggregate({ where: { tenantId, type: 'EXPENSE' }, _sum: { amount: true } }),
   ]);
-  const available = Number(partIn._sum.amount || 0) + Number(unitIn._sum.amount || 0) - Number(spentSoFar._sum.amount || 0);
+  const available =
+    Number(partIn._sum.amount || 0) +
+    Number(unitIn._sum.amount || 0) +
+    Number(poolServiceIn._sum.amount || 0) +
+    Number(otherIn._sum.amount || 0) -
+    Number(spentSoFar._sum.amount || 0);
   if (!(Number(amount) > 0)) {
     res.status(400).json({ error: 'Amount must be more than zero' });
     return;
   }
   if (Number(amount) > available) {
     res.status(409).json({
-      error: `Not enough partnership. Only ${Math.max(0, available).toLocaleString('en-US')} of church money (partnership + bacenta money) is left — tithe and offertory are never spent.`,
+      error: `Not enough in the church pool. Only ${Math.max(0, available).toLocaleString('en-US')} is left to spend — Sunday tithe and offertory are never spent.`,
       available,
     });
     return;
@@ -3541,6 +3573,7 @@ const SYNC_MODELS: Record<string, Prisma.ModelName> = {
   discipleshipCourses: 'DiscipleshipCourse',
   discipleshipLessons: 'DiscipleshipLesson',
   firstTimerFollowups: 'FirstTimerFollowup',
+  benmpPayments: 'BenmpPayment',
 };
 
 type SyncOp = { entity: string; op: 'upsert' | 'delete'; id: string; record?: Record<string, unknown> };

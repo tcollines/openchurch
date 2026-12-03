@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Baby, BookOpen, CalendarDays, ChevronLeft, Download, FileText, Filter, GraduationCap, HeartPulse, Home, Plane, Send, Users, Wallet } from 'lucide-react';
+import { Baby, BookOpen, CalendarDays, Sparkles, ChevronLeft, Download, FileText, Filter, GraduationCap, HeartPulse, Home, Plane, Send, Users, Wallet } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useChurchStoreRefresh } from '@/hooks/useChurchStoreRefresh';
 import { FinanceService, readStore } from '@/services/churchService';
@@ -15,7 +15,7 @@ export type MoneyType = 'IE' | 'PARTNERSHIP' | 'TITHE' | 'OFFERTORY';
 export type PeriodKind = 'WEEKLY' | 'MONTHLY' | 'CUSTOM';
 
 const TYPES: { value: MoneyType; label: string; title: string; sub: string }[] = [
-  { value: 'IE', label: 'Income & expenditure', title: 'Income & expenditure', sub: 'Partnership, department contributions, bacentas · and expenses' },
+  { value: 'IE', label: 'Income & expenditure', title: 'Income & expenditure', sub: 'Partnership, contributions, bacentas, midweek & special services, other income · and expenses' },
   { value: 'PARTNERSHIP', label: 'Partnership', title: 'Partnership report', sub: 'By partner · pledges and one-time offerings' },
   { value: 'TITHE', label: 'Tithe', title: 'Tithe report', sub: 'One total per service' },
   { value: 'OFFERTORY', label: 'Offertory', title: 'Offertory report', sub: 'One total per service' },
@@ -218,7 +218,7 @@ const printHtml = (r: Report, p: PeriodKind, church: string, preparedBy: string,
         }`
       : `<h3>At a glance</h3><table>${r.highest ? row('Highest service', `${esc(fmtDay(r.highest.date))} · ${n(r.highest.amount)}`) : ''}${row('Sundays', n(r.sundays))}${row('Midweek', n(r.midweek))}${
           r.special ? row('Special services', n(r.special)) : ''
-        }</table><p class="muted">${info.label} is recorded as one total per service. It is not church money, so it isn’t spent from.</p>`;
+        }</table><p class="muted">${info.label} is recorded as one total per service. Sunday’s is recorded only; midweek and special services’ goes to the church pool.</p>`;
   const cells =
     r.type === 'PARTNERSHIP'
       ? [['Received', n(r.total)], ['Partners', String(r.partners.length)], ['One-time', n(r.oneTimeTotal)]]
@@ -285,6 +285,32 @@ const IeBody: React.FC<{ ie: Ie; currency: string }> = ({ ie, currency }) => (
       {ie.units.map((u) => (
         <IeRow key={u.key} lead={<SmallTile icon={Home} cls="bg-[#E3F1D4] text-[#2F5D10]" />} title={u.name} sub={`Confirmed by Finance · ${fmtDay(u.lastDate)}${u.count > 1 ? ` · ${u.count} remittances` : ''}`} amount={n(u.amount)} />
       ))}
+    </div>
+    <div>
+      <Sec title="Income · midweek & special services" aside={n(ie.poolServiceIn)} />
+      {ie.poolServices.length === 0 && <p className="oc-sub py-2.5 border-t border-church-line">No midweek or special service collections in this period.</p>}
+      {ie.poolServices.map((sv) => (
+        <IeRow
+          key={sv.key}
+          lead={<SmallTile icon={CalendarDays} cls="bg-[#F2F3EF] text-church-text" />}
+          title={sv.title}
+          sub={`${fmtDay(sv.date)} · offertory ${n(sv.offertory)} · tithe ${n(sv.tithe)}`}
+          amount={n(sv.amount)}
+        />
+      ))}
+    </div>
+    <div>
+      <Sec title="Income · other income" aside={n(ie.otherIn)} />
+      {ie.otherIncome.length === 0 && <p className="oc-sub py-2.5 border-t border-church-line">No other income in this period.</p>}
+      {ie.otherIncome.map((o) => (
+        <IeRow
+          key={o.tx.id}
+          lead={<SmallTile icon={Sparkles} cls="bg-[#FCEFD9] text-[#7A4300]" />}
+          title={o.purpose}
+          sub={`${o.source} · ${fmtDay(o.tx.transactionDate)}${o.from ? ` · from ${o.from}` : ''}`}
+          amount={n(o.amount)}
+        />
+      ))}
       <Line l="Total income" r={n(ie.income)} strong tone="text-church-pos" />
     </div>
     <div>
@@ -317,7 +343,7 @@ const IeBody: React.FC<{ ie: Ie; currency: string }> = ({ ie, currency }) => (
         {n(Math.abs(ie.balance))}
       </span>
     </div>
-    <span className="text-[13px] leading-snug text-church-muted">Tithe and offertory aren’t included — pick them on their own above. Figures in {currency}.</span>
+    <span className="text-[13px] leading-snug text-church-muted">Sunday tithe and offertory aren’t included — pick them on their own above. Figures in {currency}.</span>
   </>
 );
 
@@ -338,10 +364,12 @@ table{width:100%;border-collapse:collapse}td{padding:7px 0;border-top:1px solid 
 ${sec('Income · partnership', ie.partners.map((x) => row(`${x.name} · ${x.oneTime ? 'One-time' : 'Pledge'}`, n(x.amount))).join(''), 'No partnership received', ['Total partnership', ie.partnershipIn])}
 ${sec('Income · department contributions', ie.departments.map((d) => row(d.name, n(d.amount))).join(''), 'No department contributions', ['Total department contributions', ie.deptIn])}
 ${sec('Income · bacentas', ie.units.map((u) => row(u.name, n(u.amount))).join(''), 'No bacenta money confirmed', ['Total bacentas', ie.bacentaIn])}
+${sec('Income · midweek & special services', ie.poolServices.map((sv) => row(`${fmtDay(sv.date)} · ${sv.title}`, n(sv.amount))).join(''), 'No midweek or special service collections', ['Total midweek & special services', ie.poolServiceIn])}
+${sec('Income · other income', ie.otherIncome.map((o) => row(`${fmtDay(o.tx.transactionDate)} · ${o.purpose} · ${o.source}`, n(o.amount))).join(''), 'No other income', ['Total other income', ie.otherIn])}
 <table>${row('Total income', n(ie.income), 'tot')}</table>
 ${sec('Expenses', ie.expenses.map((e) => row(`${fmtDay(e.tx.transactionDate)} · ${e.tx.description}${e.department ? ` · ${e.department}` : ''} [${e.status.label}]`, `−${n(e.tx.amount)}`)).join(''), 'No expenses', ['Total expenses', ie.spent])}
 <div class="bal"><span>Income − expenses</span><span>${n(ie.balance)}</span></div>
-<p class="muted">Tithe and offertory aren’t included.</p>
+<p class="muted">Sunday tithe and offertory aren’t included.</p>
 <div class="sig"><div>Prepared by<br><b>${esc(preparedBy)} · Finance</b></div><div>Reviewed by<br><b>${esc(reviewer)} · Administration</b></div></div>
 <p class="muted">Generated ${new Date().toLocaleString('en-GB')} · Open Church</p>
 <script>window.onload=function(){setTimeout(function(){window.print()},300)}</script></body></html>`;
@@ -396,6 +424,8 @@ export const AdminFinanceReportView: React.FC = () => {
           `Partnership: ${n(ie.partnershipIn)}`,
           `Department contributions: ${n(ie.deptIn)}`,
           `Bacentas: ${n(ie.bacentaIn)}`,
+          `Midweek & special services: ${n(ie.poolServiceIn)}`,
+          `Other income: ${n(ie.otherIn)}`,
           `Total income: ${n(ie.income)}`,
           `Expenses: ${n(ie.spent)}`,
           `Income − expenses: ${n(ie.balance)}`,
@@ -538,7 +568,7 @@ export const AdminFinanceReportView: React.FC = () => {
             </div>
           )}
           <span className="text-[13px] leading-snug text-church-muted">
-            {info.label} is recorded as one total per service. It is not church money, so it isn’t spent from.
+            {info.label} is recorded as one total per service. Sunday’s is recorded only; midweek and special services’ goes to the church pool.
           </span>
         </>
       )}

@@ -28,6 +28,7 @@ import {
   RefreshCw,
   RotateCcw,
   Sparkles,
+  CalendarDays,
   UserPlus,
   Users,
   Wallet,
@@ -38,6 +39,10 @@ import {
 } from 'lucide-react';
 import { AdminFinanceReportView, AdminReportSheet, adminReportPath } from './AdminFinanceReport';
 import { AdminBacentaPage, AdminBacentasPage, HeadsAndLeaders } from './AdminLeadership';
+import { BenmpHistoryCard } from '@/modules/tele-pastoring/BenmpAndBirthdays';
+
+const BIRTH_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const birthdayText = (d: number, m: number) => `${d} ${BIRTH_MONTHS[m - 1] ?? ''}`;
 import {
   Avatar,
   Badge,
@@ -69,6 +74,8 @@ import {
   requisitionAsk,
   FellowshipService,
   isChurchMoney,
+  isPoolServiceCollection,
+  INCOME_SOURCE_LABEL,
 } from '@/services/churchService';
 import {
   DepartmentCode,
@@ -78,6 +85,7 @@ import {
   UserRole,
   WorkflowStatus,
   FellowshipUnitType,
+  FinanceScope,
 } from '@/shared/enums';
 import { formatDate, getWhatsAppLink, ROLE_LABELS } from '@/shared/formatters';
 import { Member } from '@/shared/types';
@@ -161,7 +169,7 @@ const AdminOverviewTab: React.FC = () => {
     return departmentLabel(d);
   };
 
-  // Church money = partnership + bacenta money Finance confirmed. Tithe and offertory aren't shown here.
+  // Church pool = partnership, confirmed bacenta money, midweek & special services and other income.
   const pos = FinanceService.partnershipPosition(activeTenantId);
   const spentPct = pos.churchIn ? Math.round((pos.spent / pos.churchIn) * 100) : 0;
   void txs;
@@ -262,7 +270,7 @@ const AdminOverviewTab: React.FC = () => {
       <Stats
         items={[
           { label: 'Partnership', value: short(pos.partnershipIn), color: '#116B43' },
-          { label: 'Bacentas', value: short(pos.bacentaIn), color: '#116B43' },
+          { label: 'Other in', value: short(pos.bacentaIn + pos.poolServiceIn + pos.otherIn), color: '#116B43' },
           { label: 'Spent', value: short(pos.spent) },
           { label: 'Available', value: short(pos.available), color: pos.available < 0 ? '#B42318' : undefined },
         ]}
@@ -272,7 +280,7 @@ const AdminOverviewTab: React.FC = () => {
           <div className="h-2 rounded bg-church-forest" style={{ width: `${Math.min(100, spentPct)}%` }} />
         </div>
         <span className="text-xs text-church-muted">
-          {spentPct}% of church money spent · partnership + bacenta money · {currency}
+          {spentPct}% of church money spent · church pool · {currency}
         </span>
       </div>
     </Card>
@@ -658,6 +666,9 @@ const AdminMembersAndServicesTab: React.FC = () => {
                 <span className="oc-sub">
                   {prettyPhone(selectedMember.phoneNumber)} · {selectedMember.residence}
                 </span>
+                {selectedMember.birthDay && selectedMember.birthMonth ? (
+                  <span className="oc-sub">🎂 Birthday · {birthdayText(selectedMember.birthDay, selectedMember.birthMonth)}</span>
+                ) : null}
               </span>
             </div>
             <div className="grid grid-cols-3 gap-2">
@@ -690,7 +701,8 @@ const AdminMembersAndServicesTab: React.FC = () => {
               />
             </div>
           </Card>
-          <section className="lg:col-span-3 bg-white rounded-card px-4">
+          <div className="lg:col-span-3 flex flex-col gap-4">
+          <section className="bg-white rounded-card px-4">
             <div className="pt-3.5 pb-1 flex items-baseline justify-between">
               <h2 className="oc-h2">Service history</h2>
               <span className="oc-sub">Newest first</span>
@@ -711,6 +723,8 @@ const AdminMembersAndServicesTab: React.FC = () => {
               })}
             </div>
           </section>
+          <BenmpHistoryCard memberId={selectedMember.id} limit={4} />
+          </div>
         </div>
         <EditMemberSheet
           member={editingMember}
@@ -844,6 +858,7 @@ const AdminFinanceOversightTab: React.FC = () => {
   const { tenant, activeTenantId } = useAuth();
   const currency = tenant?.currency || 'UGX';
   const departments = DepartmentService.getDepartments(activeTenantId);
+  const services = AttendanceAndMemberService.getServices(activeTenantId);
   const units = FellowshipService.getUnits(activeTenantId, FellowshipUnitType.BACENTA).concat(
     FellowshipService.getUnits(activeTenantId, FellowshipUnitType.CAMPUS)
   );
@@ -861,14 +876,19 @@ const AdminFinanceOversightTab: React.FC = () => {
   const [reportOpen, setReportOpen] = useState(false);
   const thisMonth = `${ym(now)}-01`;
 
-  // Only church money shows here: partnership, confirmed bacenta money and what was spent.
+  // Only the church pool shows here: partnership, confirmed bacenta money, midweek & special services,
+  // other income — and what was spent. Sunday tithe & offertory are recorded only.
   const txs = FinanceService.getTransactions(activeTenantId).filter(
     (t) => inPeriod(t.transactionDate) && (t.type === FinanceType.EXPENSE || isChurchMoney(t))
   );
   const pos = FinanceService.partnershipPosition(activeTenantId);
   const sum = (f: (t: (typeof txs)[number]) => boolean) => txs.filter(f).reduce((s, t) => s + t.amount, 0);
   const partIn = sum((t) => t.type === FinanceType.INCOME && t.category === FinanceCategory.PARTNERSHIP);
-  const bacIn = sum((t) => t.type === FinanceType.INCOME && t.category !== FinanceCategory.PARTNERSHIP);
+  const isUnit = (t: (typeof txs)[number]) =>
+    t.sourceScope === FinanceScope.BACENTA_MEETING || t.sourceScope === FinanceScope.CAMPUS_MEETING;
+  const bacIn = sum((t) => t.type === FinanceType.INCOME && isUnit(t));
+  const svcIn = sum((t) => isPoolServiceCollection(t));
+  const otherIn = sum((t) => t.type === FinanceType.INCOME && t.category === FinanceCategory.OTHER_INCOME);
   const spent = sum((t) => t.type === FinanceType.EXPENSE);
 
   const catLabel = (c: string) => c.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (x) => x.toUpperCase());
@@ -877,13 +897,17 @@ const AdminFinanceOversightTab: React.FC = () => {
       ? [tx.category === FinanceCategory.TELE_REACHOUT_EXPENSE ? Footprints : Receipt, 'red']
       : tx.category === FinanceCategory.PARTNERSHIP
         ? [HeartHandshake, 'green']
-        : [Home, 'green'];
+        : tx.category === FinanceCategory.OTHER_INCOME
+          ? [Sparkles, 'green']
+          : isPoolServiceCollection(tx)
+            ? [CalendarDays, 'green']
+            : [Home, 'green'];
 
   return (
     <>
       <PageHeader
         title="Finance"
-        subtitle="Church money — partnership and bacenta money — and what was spent."
+        subtitle="The church pool — partnership, bacentas, midweek & special services and other income — and what was spent."
         actions={
           <button
             type="button"
@@ -897,11 +921,17 @@ const AdminFinanceOversightTab: React.FC = () => {
       <Chips items={periods} value={period} onChange={setPeriod} />
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 lg:gap-5 items-start">
         <div className="lg:col-span-2 lg:order-last">
-          <DarkCard eyebrow={`Church money · ${periods.find((p) => p.value === period)?.label} · ${currency}`} title={`${num(pos.available)} available to spend`}>
+          <DarkCard eyebrow={`Church pool · ${periods.find((p) => p.value === period)?.label} · ${currency}`} title={`${num(pos.available)} available to spend`}>
             <DarkStats
               items={[
-                { label: 'Partnership in', value: num(partIn), accent: true },
-                { label: 'Bacenta money in', value: num(bacIn), accent: true },
+                { label: 'Partnership', value: num(partIn), accent: true },
+                { label: 'Bacentas', value: num(bacIn), accent: true },
+              ]}
+            />
+            <DarkStats
+              items={[
+                { label: 'Midweek & special', value: num(svcIn), accent: true },
+                { label: 'Other income', value: num(otherIn), accent: true },
               ]}
             />
             <div className="rounded-[14px] bg-white/[0.07] px-3 [&>div]:border-t-0">
@@ -913,7 +943,7 @@ const AdminFinanceOversightTab: React.FC = () => {
               </span>
             )}
             <span className="text-[13px] leading-snug text-church-mist">
-              Only partnership and bacenta money are church money. Tithe and offertory are service totals and aren’t shown here.
+              Church pool: partnership, bacenta money, midweek &amp; special service collections, and other income. Sunday tithe and offertory are recorded only.
             </span>
           </DarkCard>
           <button
@@ -931,7 +961,7 @@ const AdminFinanceOversightTab: React.FC = () => {
         </div>
         <div className="lg:col-span-3">
           {txs.length === 0 ? (
-            <EmptyState icon={Receipt} title="No church money recorded" sub="Partnership, confirmed bacenta money and expenses appear here." />
+            <EmptyState icon={Receipt} title="No church money recorded" sub="Partnership, bacenta money, midweek & special services, other income and expenses appear here." />
           ) : (
             <ListCard title="Transactions" aside={currency}>
               {txs.map((tx) => {
@@ -939,16 +969,21 @@ const AdminFinanceOversightTab: React.FC = () => {
                 const income = tx.type === FinanceType.INCOME;
                 const dept = departments.find((d) => d.id === tx.departmentId);
                 const unit = units.find((u) => u.id === tx.fellowshipUnitId);
+                const svc = income && isPoolServiceCollection(tx) ? services.find((x) => x.id === tx.serviceId) : null;
                 const what = income
                   ? tx.category === FinanceCategory.PARTNERSHIP
                     ? 'Partnership'
-                    : 'Bacenta money · received by Finance'
+                    : tx.category === FinanceCategory.OTHER_INCOME
+                      ? `Other income · ${(INCOME_SOURCE_LABEL[tx.incomeSource || 'OTHER'] ?? 'Other').toLowerCase()}`
+                      : svc
+                        ? `${svc.category === 'SPECIAL' ? 'Special' : 'Midweek'} service · ${tx.category === FinanceCategory.TITHE ? 'tithe' : 'offertory'}`
+                        : 'Bacenta money · received by Finance'
                   : `${dept ? departmentLabel(dept) : catLabel(tx.category)} · from church money`;
                 return (
                   <Row
                     key={tx.id}
                     lead={<Tile icon={I} tone={tone} />}
-                    title={unit?.name ?? (tx.description || catLabel(tx.category))}
+                    title={unit?.name ?? svc?.title ?? (tx.description || catLabel(tx.category))}
                     sub={`${what} · ${formatDate(tx.transactionDate).replace(/\s\d{4}$/, '')}`}
                     trail={
                       <span className={`oc-num text-[15px] whitespace-nowrap ${income ? 'text-church-pos' : 'text-church-neg'}`}>

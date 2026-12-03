@@ -1,3 +1,4 @@
+import { BirthdayInput } from '@/components/BirthdayInput';
 import React, { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Home, Pencil, Phone, MessageCircle, Trash2, UserPlus, Users } from 'lucide-react';
@@ -81,6 +82,7 @@ const AddMemberSheet: React.FC<{ open: boolean; onClose: () => void; onAdded: (m
   const [area, setArea] = useState('');
   const [bacenta, setBacenta] = useState('');
   const [first, setFirst] = useState(true);
+  const [bday, setBday] = useState<{ d: number | null; m: number | null }>({ d: null, m: null });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const bacentas = tenant ? FellowshipService.getUnits(tenant.id, FellowshipUnitType.BACENTA) : [];
@@ -91,6 +93,7 @@ const AddMemberSheet: React.FC<{ open: boolean; onClose: () => void; onAdded: (m
       setArea('');
       setBacenta('');
       setFirst(true);
+      setBday({ d: null, m: null });
       setError('');
     }
   }, [open]);
@@ -100,7 +103,7 @@ const AddMemberSheet: React.FC<{ open: boolean; onClose: () => void; onAdded: (m
     setBusy(true);
     setError('');
     try {
-      const m = await MemberDirectoryService.addMember({ tenantId: tenant.id, fullName: name, phoneNumber: phone, gender, residence: area, bacentaId: bacenta || null, isFirstTimer: first });
+      const m = await MemberDirectoryService.addMember({ tenantId: tenant.id, fullName: name, phoneNumber: phone, gender, residence: area, bacentaId: bacenta || null, isFirstTimer: first, birthDay: bday.d, birthMonth: bday.m });
       onAdded(m);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Couldn’t add this member. Try again.');
@@ -117,6 +120,7 @@ const AddMemberSheet: React.FC<{ open: boolean; onClose: () => void; onAdded: (m
           <SelectInput label="Gender" value={gender} onChange={(v) => setGender(v as 'Male' | 'Female')} options={[{ value: 'Female', label: 'Female' }, { value: 'Male', label: 'Male' }]} />
           <TextInput label="Area" value={area} onChange={setArea} placeholder="e.g. Ntinda" />
         </div>
+        <BirthdayInput day={bday.d} month={bday.m} onChange={(d, m) => setBday({ d, m })} />
         <SelectInput label="Bacenta (optional)" value={bacenta} onChange={setBacenta} options={[{ value: '', label: 'Unassigned' }, ...bacentas.map((b) => ({ value: b.id, label: b.name }))]} />
         <label className="flex items-center gap-3 p-3.5 rounded-2xl bg-[#F1F9E6] cursor-pointer">
           <input type="checkbox" checked={first} onChange={(e) => setFirst(e.target.checked)} className="w-5 h-5 accent-church-forest" />

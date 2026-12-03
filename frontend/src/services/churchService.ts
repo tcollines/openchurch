@@ -38,6 +38,7 @@ import {
   DiscipleshipCourse,
   DiscipleshipLesson,
   FirstTimerFollowup,
+  BenmpPayment,
   AccountabilityItem,
   RequisitionLineItem,
   Service,
@@ -118,7 +119,7 @@ const migrateDb = (db: OpenChurchDatabase): OpenChurchDatabase => {
     db.requisitionAccountabilities = [];
     changed = true;
   }
-  for (const k of ['discipleshipClasses', 'discipleshipEnrollments', 'discipleshipAttendance', 'discipleshipSettings', 'discipleshipCourses', 'discipleshipLessons', 'firstTimerFollowups'] as const) {
+  for (const k of ['discipleshipClasses', 'discipleshipEnrollments', 'discipleshipAttendance', 'discipleshipSettings', 'discipleshipCourses', 'discipleshipLessons', 'firstTimerFollowups', 'benmpPayments'] as const) {
     if (!Array.isArray(db[k])) {
       (db as unknown as Record<string, unknown[]>)[k] = [];
       changed = true;
@@ -191,6 +192,7 @@ const SYNCED_KEYS = [
   'discipleshipCourses',
   'discipleshipLessons',
   'firstTimerFollowups',
+  'benmpPayments',
 ] as const;
 type SyncedKey = (typeof SYNCED_KEYS)[number];
 type WithId = { id: string; tenantId?: string };
@@ -600,6 +602,7 @@ export const PlatformService = {
         draft.discipleshipCourses = keepOther(draft.discipleshipCourses);
         draft.discipleshipLessons = keepOther(draft.discipleshipLessons);
         draft.firstTimerFollowups = keepOther(draft.firstTimerFollowups);
+        draft.benmpPayments = keepOther(draft.benmpPayments);
 
         // Keep core departments (remove custom departments for this church)
         if (remoteDepartments && remoteDepartments.length > 0) {
@@ -695,6 +698,7 @@ export const PlatformService = {
         if (Array.isArray(snap.discipleshipCourses)) draft.discipleshipCourses = snap.discipleshipCourses;
         if (Array.isArray(snap.discipleshipLessons)) draft.discipleshipLessons = snap.discipleshipLessons;
         if (Array.isArray(snap.firstTimerFollowups)) draft.firstTimerFollowups = snap.firstTimerFollowups;
+        if (Array.isArray(snap.benmpPayments)) draft.benmpPayments = snap.benmpPayments;
         if (Array.isArray(snap.subscriptionPayments)) {
           draft.subscriptionPayments = snap.subscriptionPayments.map((p) => ({
             ...p,
@@ -1285,8 +1289,11 @@ export const AttendanceAndMemberService = {
     bacentaId?: string | null;
     campusId?: string | null;
     isFirstTimer: boolean;
+    birthDay?: number | null;
+    birthMonth?: number | null;
   }): Member {
     const now = new Date().toISOString();
+    const bday = cleanBirthday(input.birthDay, input.birthMonth);
     const member: Member = {
       id: uid('m'),
       tenantId: input.tenantId,
@@ -1300,6 +1307,7 @@ export const AttendanceAndMemberService = {
       joinedAt: now.slice(0, 10),
       isActive: true,
       createdAt: now,
+      ...bday,
     };
     saveDb((draft) => {
       draft.members.push(member);
@@ -1314,6 +1322,8 @@ export const AttendanceAndMemberService = {
         bacentaId: member.bacentaId,
         campusId: member.campusId,
         isFirstTimer: member.isFirstTimer,
+        birthDay: member.birthDay ?? null,
+        birthMonth: member.birthMonth ?? null,
       })
       .catch(() => {});
     return member;
@@ -1599,6 +1609,28 @@ export const AttendanceAndMemberService = {
 
 // ─── FINANCE & PARTNER REGISTER SERVICE ───────────────────────────────────────
 
+/** Midweek and special services' tithe & offertory go to the church pool. Sunday's are recorded only. */
+export const isPoolService = (serviceId?: string | null): boolean => {
+  if (!serviceId) return false;
+  const svc = dbCache.services.find((s) => s.id === serviceId);
+  return svc?.category === ServiceCategory.MIDWEEK || svc?.category === ServiceCategory.SPECIAL;
+};
+export const isPoolServiceCollection = (tx: FinanceTransaction): boolean =>
+  tx.type === FinanceType.INCOME &&
+  (tx.category === FinanceCategory.OFFERTORY || tx.category === FinanceCategory.TITHE) &&
+  tx.sourceScope !== FinanceScope.BACENTA_MEETING &&
+  tx.sourceScope !== FinanceScope.CAMPUS_MEETING &&
+  tx.sourceScope !== FinanceScope.DEPARTMENT &&
+  isPoolService(tx.serviceId);
+
+/** Birthday is day + month only. Both or neither; an impossible date is dropped. */
+export function cleanBirthday(day?: number | null, month?: number | null): { birthDay: number | null; birthMonth: number | null } {
+  const d = Number(day);
+  const m = Number(month);
+  if (!day || !month || !Number.isInteger(d) || !Number.isInteger(m) || m < 1 || m > 12) return { birthDay: null, birthMonth: null };
+  return d >= 1 && d <= new Date(2024, m, 0).getDate() ? { birthDay: d, birthMonth: m } : { birthDay: null, birthMonth: null };
+}
+
 function partnershipPositionOf(tenantId: string, from?: string, to?: string) {
   const txs = dbCache.financeTransactions.filter(
     (tx) => tx.tenantId === tenantId && (!from || tx.transactionDate >= from) && (!to || tx.transactionDate <= to)
@@ -1613,12 +1645,17 @@ function partnershipPositionOf(tenantId: string, from?: string, to?: string) {
   // Bacenta/Campus money counts once Finance confirms they received it (older records count as received).
   const bacentaIn = sum((tx) => isUnitMoney(tx) && (tx.receiptStatus ?? 'RECEIVED') === 'RECEIVED');
   const bacentaPending = sum((tx) => isUnitMoney(tx) && tx.receiptStatus === 'PENDING');
+  // Midweek & special service collections and other income go to the church pool too.
+  const poolServiceIn = sum((tx) => isPoolServiceCollection(tx));
+  const otherIn = sum((tx) => tx.type === FinanceType.INCOME && tx.category === FinanceCategory.OTHER_INCOME);
   const spent = sum((tx) => tx.type === FinanceType.EXPENSE);
-  const churchIn = partnershipIn + bacentaIn;
+  const churchIn = partnershipIn + bacentaIn + poolServiceIn + otherIn;
   return {
     partnershipIn,
     bacentaIn,
     bacentaPending,
+    poolServiceIn,
+    otherIn,
     churchIn,
     spent,
     available: churchIn - spent,
@@ -1628,12 +1665,47 @@ function partnershipPositionOf(tenantId: string, from?: string, to?: string) {
   };
 }
 
-/** Bacenta/Campus money is church money only once Finance confirms receipt. */
+/** Church pool: partnership, confirmed Bacenta/Campus money, midweek & special service collections, other income. */
 export const isChurchMoney = (tx: FinanceTransaction): boolean =>
   tx.type === FinanceType.INCOME &&
   (tx.category === FinanceCategory.PARTNERSHIP ||
+    tx.category === FinanceCategory.OTHER_INCOME ||
+    isPoolServiceCollection(tx) ||
     ((tx.sourceScope === FinanceScope.BACENTA_MEETING || tx.sourceScope === FinanceScope.CAMPUS_MEETING) &&
       (tx.receiptStatus ?? 'RECEIVED') === 'RECEIVED'));
+
+export const INCOME_SOURCE_LABEL: Record<string, string> = {
+  CONTRIBUTIONS: 'Contributions',
+  FUNDRAISING: 'Fundraising',
+  DONATION: 'Donation',
+  OTHER: 'Other',
+};
+
+/** Church-pool money besides partnership & bacentas: midweek/special service collections and other income. */
+function poolRows(list: FinanceTransaction[]) {
+  const svc = new Map<string, { key: string; title: string; date: string; category: string; offertory: number; tithe: number; amount: number }>();
+  list.filter(isPoolServiceCollection).forEach((tx) => {
+    const s = dbCache.services.find((x) => x.id === tx.serviceId);
+    const key = tx.serviceId || tx.id;
+    const row = svc.get(key) ?? { key, title: s?.title ?? 'Service', date: s?.serviceDate ?? tx.transactionDate, category: s?.category ?? '', offertory: 0, tithe: 0, amount: 0 };
+    const a = Number(tx.amount || 0);
+    if (tx.category === FinanceCategory.TITHE) row.tithe += a;
+    else row.offertory += a;
+    row.amount += a;
+    svc.set(key, row);
+  });
+  const other = list
+    .filter((tx) => tx.type === FinanceType.INCOME && tx.category === FinanceCategory.OTHER_INCOME)
+    .sort((a, b) => a.transactionDate.localeCompare(b.transactionDate))
+    .map((tx) => ({
+      tx,
+      source: INCOME_SOURCE_LABEL[tx.incomeSource || 'OTHER'] ?? 'Other',
+      purpose: tx.description || 'Other income',
+      from: tx.receivedFrom || '',
+      amount: Number(tx.amount || 0),
+    }));
+  return { poolServices: [...svc.values()].sort((a, b) => a.date.localeCompare(b.date)), otherIncome: other };
+}
 
 /** Expenses in a list, each with its accountability status and department. */
 function expenseRows(list: FinanceTransaction[]) {
@@ -1935,6 +2007,7 @@ export const FinanceService = {
       units: [...unitRows.values()].sort((a, b) => b.amount - a.amount),
       partners: [...partnerRows.values()].sort((a, b) => b.amount - a.amount),
       expenses,
+      ...poolRows(inRange),
       ...period,
       balance: period.churchIn - period.spent,
       availableNow: partnershipPositionOf(tenantId).available,
@@ -1942,8 +2015,8 @@ export const FinanceService = {
   },
 
   /**
-   * Administration · income & expenditure: partnership, department contributions and confirmed bacenta money in,
-   * and every expense out, between two dates. Tithe and offertory are left out.
+   * Administration · income & expenditure: partnership, department contributions, confirmed bacenta money,
+   * midweek & special service collections and other income in, and every expense out. Sunday tithe & offertory are left out.
    */
   buildIncomeExpenditure(tenantId: string, from: string, to: string) {
     const inRange = dbCache.financeTransactions.filter(
@@ -1987,10 +2060,30 @@ export const FinanceService = {
     const units = [...unitRows.values()].sort((a, b) => b.amount - a.amount);
     const bacentaIn = units.reduce((t, u) => t + u.amount, 0);
 
+    const { poolServices, otherIncome } = poolRows(inRange);
+    const poolServiceIn = poolServices.reduce((t, s) => t + s.amount, 0);
+    const otherIn = otherIncome.reduce((t, o) => t + o.amount, 0);
     const expenses = expenseRows(inRange);
     const spent = expenses.reduce((t, e) => t + amt(e.tx), 0);
-    const income = partnershipIn + deptIn + bacentaIn;
-    return { from, to, partners, partnershipIn, departments, deptIn, units, bacentaIn, income, expenses, spent, balance: income - spent };
+    const income = partnershipIn + deptIn + bacentaIn + poolServiceIn + otherIn;
+    return {
+      from,
+      to,
+      partners,
+      partnershipIn,
+      departments,
+      deptIn,
+      units,
+      bacentaIn,
+      poolServices,
+      poolServiceIn,
+      otherIncome,
+      otherIn,
+      income,
+      expenses,
+      spent,
+      balance: income - spent,
+    };
   },
 
   /**
@@ -3466,6 +3559,8 @@ export const MemberDirectoryService = {
     residence: string;
     bacentaId?: string | null;
     isFirstTimer: boolean;
+    birthDay?: number | null;
+    birthMonth?: number | null;
   }): Promise<Member> {
     return AttendanceAndMemberService.registerMember(input);
   },
@@ -3481,6 +3576,8 @@ export const MemberDirectoryService = {
       bacentaId?: string | null;
       campusId?: string | null;
       isFirstTimer?: boolean;
+      birthDay?: number | null;
+      birthMonth?: number | null;
     }
   ): Promise<Member> {
     const existing = dbCache.members.find((m) => m.id === memberId);
@@ -3500,6 +3597,7 @@ export const MemberDirectoryService = {
       bacentaId: input.bacentaId ?? null,
       ...(input.campusId !== undefined ? { campusId: input.campusId ?? null } : {}),
       ...(input.isFirstTimer !== undefined ? { isFirstTimer: Boolean(input.isFirstTimer) } : {}),
+      ...(input.birthDay !== undefined || input.birthMonth !== undefined ? cleanBirthday(input.birthDay, input.birthMonth) : {}),
     };
 
     let serverMember: Member | null = null;
@@ -4229,5 +4327,138 @@ export const LeadershipService = {
       }
     });
     return `${member.fullName} now leads ${unit.name}.${existingLogin ? '' : ` A sign-in link was sent to ${email}.`}`;
+  },
+};
+
+// ─── FINANCE · OTHER INCOME (contributions, fundraising, donations…) ────────
+
+export const OtherIncomeService = {
+  list(tenantId: string, from?: string, to?: string): FinanceTransaction[] {
+    return dbCache.financeTransactions
+      .filter(
+        (tx) =>
+          tx.tenantId === tenantId &&
+          tx.type === FinanceType.INCOME &&
+          tx.category === FinanceCategory.OTHER_INCOME &&
+          (!from || tx.transactionDate >= from) &&
+          (!to || tx.transactionDate <= to)
+      )
+      .sort((a, b) => b.transactionDate.localeCompare(a.transactionDate) || b.createdAt.localeCompare(a.createdAt));
+  },
+
+  /** Other income goes to the church pool for spending. */
+  record(input: {
+    tenantId: string;
+    source: 'CONTRIBUTIONS' | 'FUNDRAISING' | 'DONATION' | 'OTHER';
+    purpose: string;
+    amount: number;
+    transactionDate: string;
+    paymentMethod: 'Cash' | 'Mobile Money' | 'Bank Transfer';
+    receivedFrom?: string;
+    recordedBy: string;
+  }): FinanceTransaction {
+    if (!(input.amount > 0)) throw new Error('Enter the amount received.');
+    const purpose = input.purpose.trim();
+    if (!purpose) throw new Error('Say what the income is for.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.transactionDate)) throw new Error('Pick the date it was received.');
+    const finDept = DepartmentService.getDepartmentByCode(input.tenantId, DepartmentCode.FINANCE);
+    const tx: FinanceTransaction = {
+      id: uid('ft'),
+      tenantId: input.tenantId,
+      type: FinanceType.INCOME,
+      category: FinanceCategory.OTHER_INCOME,
+      sourceScope: FinanceScope.DEPARTMENT,
+      serviceId: null,
+      departmentId: finDept?.id ?? null,
+      partnerId: null,
+      memberId: null,
+      fellowshipUnitId: null,
+      requisitionId: null,
+      amount: input.amount,
+      paymentMethod: input.paymentMethod,
+      referenceCode: `INC-${Date.now().toString().slice(-5)}`,
+      description: purpose,
+      isVerified: true,
+      receiptStatus: 'RECEIVED',
+      incomeSource: input.source,
+      receivedFrom: (input.receivedFrom || '').trim(),
+      transactionDate: input.transactionDate,
+      recordedBy: input.recordedBy,
+      createdAt: new Date().toISOString(),
+    };
+    saveDb((draft) => {
+      draft.financeTransactions.push(tx);
+    });
+    return tx;
+  },
+};
+
+// ─── TELE PASTORING · BENMP (a church partnership banked separately) ────────
+
+export const BenmpService = {
+  list(tenantId: string, from?: string, to?: string): BenmpPayment[] {
+    return (dbCache.benmpPayments ?? [])
+      .filter((p) => p.tenantId === tenantId && (!from || p.paidOn >= from) && (!to || p.paidOn <= to))
+      .sort((a, b) => b.paidOn.localeCompare(a.paidOn) || b.createdAt.localeCompare(a.createdAt));
+  },
+
+  forMember(tenantId: string, memberId: string): BenmpPayment[] {
+    return BenmpService.list(tenantId).filter((p) => p.memberId === memberId);
+  },
+
+  total(list: BenmpPayment[]): number {
+    return list.reduce((t, p) => t + Number(p.amount || 0), 0);
+  },
+
+  record(input: { tenantId: string; memberId: string; amount: number; paidOn: string; paymentMethod: string; note?: string; recordedBy: string | null }): BenmpPayment {
+    const member = dbCache.members.find((m) => m.id === input.memberId && m.tenantId === input.tenantId);
+    if (!member) throw new Error('Search for the member who paid.');
+    if (!(input.amount > 0)) throw new Error('Enter the amount paid.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.paidOn)) throw new Error('Pick the date it was paid.');
+    const today = new Date();
+    const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    if (input.paidOn > todayIso) throw new Error('The date paid can’t be in the future.');
+    const payment: BenmpPayment = {
+      id: uid('bn'),
+      tenantId: input.tenantId,
+      memberId: member.id,
+      amount: input.amount,
+      paidOn: input.paidOn,
+      paymentMethod: input.paymentMethod || 'Cash',
+      note: (input.note || '').trim(),
+      recordedBy: input.recordedBy,
+      createdAt: new Date().toISOString(),
+    };
+    saveDb((draft) => {
+      draft.benmpPayments = [...(draft.benmpPayments ?? []), payment];
+    });
+    return payment;
+  },
+
+  remove(paymentId: string): void {
+    saveDb((draft) => {
+      draft.benmpPayments = (draft.benmpPayments ?? []).filter((p) => p.id !== paymentId);
+    });
+  },
+};
+
+// ─── TELE PASTORING · BIRTHDAYS (celebrated at the end of each month) ───────
+
+export const BirthdayService = {
+  /** Members whose birthday falls in a month (1–12), by day. */
+  inMonth(tenantId: string, month: number): Member[] {
+    return dbCache.members
+      .filter((m) => m.tenantId === tenantId && m.isActive !== false && m.birthMonth === month && m.birthDay)
+      .sort((a, b) => (a.birthDay ?? 0) - (b.birthDay ?? 0) || a.fullName.localeCompare(b.fullName));
+  },
+
+  withoutBirthday(tenantId: string): Member[] {
+    return dbCache.members.filter((m) => m.tenantId === tenantId && m.isActive !== false && !(m.birthDay && m.birthMonth));
+  },
+
+  /** Last Sunday of a month — when the church celebrates that month's birthdays. */
+  celebrationDay(year: number, month: number): Date {
+    const last = new Date(year, month, 0);
+    return new Date(year, month - 1, last.getDate() - last.getDay());
   },
 };

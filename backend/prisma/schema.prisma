@@ -71,6 +71,7 @@ enum FinanceCategory {
   REQUISITION_PAYOUT
   TELE_REACHOUT_EXPENSE
   OTHER_EXPENSE
+  OTHER_INCOME
 }
 
 enum FinanceScope {
@@ -186,6 +187,7 @@ model Tenant {
   discipleshipCourses         DiscipleshipCourse[]
   discipleshipLessons         DiscipleshipLesson[]
   firstTimerFollowups         FirstTimerFollowup[]
+  benmpPayments               BenmpPayment[]
 
   @@map("tenants")
 }
@@ -277,6 +279,8 @@ model Member {
   isActive       Boolean   @default(true) @map("is_active")
   createdAt      DateTime  @default(now()) @map("created_at")
   becameMemberAt DateTime? @map("became_member_at")
+  birthDay       Int?      @map("birth_day") // 1–31, day only (no year)
+  birthMonth     Int?      @map("birth_month") // 1–12
 
   tenant                  Tenant                        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   bacenta                 FellowshipUnit?               @relation("BacentaMembers", fields: [bacentaId], references: [id], onDelete: SetNull)
@@ -294,6 +298,7 @@ model Member {
   discipleshipTrainer     DiscipleshipClass[]           @relation("DiscipleshipTrainer")
 
   @@index([tenantId, fullName, phoneNumber])
+  @@index([tenantId, birthMonth], map: "members_tenant_birth_month_idx")
   @@map("members")
 }
 
@@ -525,6 +530,8 @@ model FinanceTransaction {
   receiptStatus    String          @default("RECEIVED") @map("receipt_status") // PENDING | RECEIVED | REJECTED
   confirmedBy      String?         @map("confirmed_by") @db.Uuid
   confirmedAt      DateTime?       @map("confirmed_at")
+  incomeSource     String?         @map("income_source") // OTHER_INCOME: CONTRIBUTIONS | FUNDRAISING | DONATION | OTHER
+  receivedFrom     String          @default("") @map("received_from")
   transactionDate  String          @map("transaction_date")
   recordedBy       String?         @map("recorded_by") @db.Uuid
   createdAt        DateTime        @default(now()) @map("created_at")
@@ -855,4 +862,23 @@ model FirstTimerFollowup {
   @@unique([memberId, weekNumber])
   @@index([tenantId])
   @@map("first_timer_followups")
+}
+
+// BENMP — a church partnership banked separately. Recorded by Tele Pastoring, per member.
+model BenmpPayment {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  memberId      String   @map("member_id") @db.Uuid
+  amount        Float
+  paidOn        String   @map("paid_on") // YYYY-MM-DD
+  paymentMethod String   @default("Cash") @map("payment_method")
+  note          String   @default("")
+  recordedBy    String?  @map("recorded_by") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, memberId])
+  @@index([tenantId, paidOn])
+  @@map("benmp_payments")
 }

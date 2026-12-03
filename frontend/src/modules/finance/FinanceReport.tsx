@@ -9,7 +9,7 @@ import { MobileSheet, SelectInput } from '@/components/ui/FormControls';
 import { Avatar, Badge, Card, Segment } from '@/components/ui/kit';
 
 /* Income & expense report (weekly or monthly) for accountability.
-   Church money = partnership + bacenta money Finance has confirmed. Tithe and offertory are never spent. */
+   Church money = partnership, bacenta money Finance confirmed, midweek & special services and other income. Sunday tithe and offertory are never spent. */
 
 export type ReportKind = 'WEEKLY' | 'MONTHLY';
 export type ReportInclude = { partners: boolean; expenses: boolean; recorded: boolean; receipts: boolean };
@@ -87,7 +87,7 @@ export const ReportOptions: React.FC<{
         <span className="oc-label pb-1">Include</span>
         <CheckRow label="Partnership received, by partner" on={inc.partners} onToggle={() => flip('partners')} />
         <CheckRow label="Expenses & payouts, with accountability status" on={inc.expenses} onToggle={() => flip('expenses')} />
-        <CheckRow label="Bacenta money confirmed by Finance" on={inc.recorded} onToggle={() => flip('recorded')} />
+        <CheckRow label="Other church money: bacentas, midweek &amp; special services, other income" on={inc.recorded} onToggle={() => flip('recorded')} />
         <CheckRow label="Receipts as attachments" on={inc.receipts} onToggle={() => flip('receipts')} />
       </div>
       <button type="button" onClick={() => onGenerate(kind, atValid, inc)} className="oc-btn-primary w-full !h-14 !text-base">
@@ -130,7 +130,9 @@ const printHtml = (r: Report, inc: ReportInclude, church: string, preparedBy: st
         .join('') || row('No expenses', '0')}${row('Total spent', n(r.spent), 'tot')}</table>`
     : '';
   const recorded = inc.recorded
-    ? `<h3>Income · bacenta money</h3><table>${r.units.map((u) => row(`${u.name}${u.count > 1 ? ` · ${u.count} remittances` : ''}`, n(u.amount))).join('') || row('No bacenta money confirmed', '0')}${row('Total bacenta money', n(r.bacentaIn), 'tot')}</table>`
+    ? `<h3>Income · bacenta money</h3><table>${r.units.map((u) => row(`${u.name}${u.count > 1 ? ` · ${u.count} remittances` : ''}`, n(u.amount))).join('') || row('No bacenta money confirmed', '0')}${row('Total bacenta money', n(r.bacentaIn), 'tot')}</table>` +
+      `<h3>Income · midweek &amp; special services</h3><table>${r.poolServices.map((sv) => row(`${fmtDay(sv.date)} · ${sv.title}`, n(sv.amount))).join('') || row('No midweek or special service collections', '0')}${row('Total midweek & special', n(r.poolServiceIn), 'tot')}</table>` +
+      `<h3>Income · other income</h3><table>${r.otherIncome.map((o) => row(`${fmtDay(o.tx.transactionDate)} · ${o.purpose} · ${o.source}`, n(o.amount))).join('') || row('No other income', '0')}${row('Total other income', n(r.otherIn), 'tot')}</table>`
     : '';
   const att = inc.receipts
     ? Object.entries(receipts)
@@ -147,7 +149,7 @@ table{width:100%;border-collapse:collapse}td{padding:7px 0;border-top:1px solid 
 <div class="sum"><div><span>Church money received</span><b>${n(r.churchIn)}</b></div><div><span>Spent</span><b style="color:#fff">${n(r.spent)}</b></div><div><span>Balance for the period</span><b>${n(r.balance)}</b></div><div><span>Left to spend now</span><b>${n(r.availableNow)}</b></div></div>
 ${partners}${recorded}${expenses}
 <div class="sig"><div>Prepared by<br><b>${esc(preparedBy)} · Finance</b></div><div>Reviewed by<br><b>${esc(reviewer)} · Administration</b></div></div>
-<p class="muted">Generated ${new Date().toLocaleString('en-GB')} · Open Church. Church money is partnership and bacenta money confirmed by Finance; tithe and offertory are never spent.</p>${att}
+<p class="muted">Generated ${new Date().toLocaleString('en-GB')} · Open Church. Church money is partnership, bacenta money confirmed by Finance, midweek &amp; special service collections and other income; Sunday tithe and offertory are never spent.</p>${att}
 <script>window.onload=function(){setTimeout(function(){window.print()},300)}</script></body></html>`;
 };
 
@@ -198,6 +200,8 @@ export const FinanceReportView: React.FC = () => {
     `Balance for the period: ${n(r.balance)}`,
     `Left to spend now: ${n(r.availableNow)}`,
     inc.recorded ? `Bacenta money confirmed: ${n(r.bacentaIn)}` : '',
+    inc.recorded ? `Midweek & special services: ${n(r.poolServiceIn)}` : '',
+    inc.recorded ? `Other income: ${n(r.otherIn)}` : '',
     `Prepared by ${preparedBy}`,
   ]
     .filter(Boolean)
@@ -238,7 +242,7 @@ export const FinanceReportView: React.FC = () => {
         </span>
       </div>
       <section className="bg-church-forest text-[#EEF5E9] rounded-[20px] p-4 flex flex-col gap-2.5">
-        <span className="text-[13px] font-semibold text-church-lime">Church money · partnership + bacentas · {currency}</span>
+        <span className="text-[13px] font-semibold text-church-lime">Church money · church pool · {currency}</span>
         <div className="grid grid-cols-3 gap-2">
           {[
             ['Received', r.churchIn, true],
@@ -279,6 +283,16 @@ export const FinanceReportView: React.FC = () => {
           {r.units.length === 0 && <p className="oc-sub py-2.5 border-t border-church-line">No bacenta money confirmed in this period.</p>}
           {r.units.map((u) => (
             <Line key={u.unitId} l={`${u.name}${u.count > 1 ? ` · ${u.count} remittances` : ''}`} r={n(u.amount)} />
+          ))}
+          <Sec title="Income · midweek & special services" aside={n(r.poolServiceIn)} />
+          {r.poolServices.length === 0 && <p className="oc-sub py-2.5 border-t border-church-line">No midweek or special service collections in this period.</p>}
+          {r.poolServices.map((sv) => (
+            <Line key={sv.key} l={`${fmtDay(sv.date)} · ${sv.title}`} r={n(sv.amount)} />
+          ))}
+          <Sec title="Income · other income" aside={n(r.otherIn)} />
+          {r.otherIncome.length === 0 && <p className="oc-sub py-2.5 border-t border-church-line">No other income in this period.</p>}
+          {r.otherIncome.map((o) => (
+            <Line key={o.tx.id} l={`${o.purpose} · ${o.source}`} r={n(o.amount)} />
           ))}
           <Line l="Total church money received" r={n(r.churchIn)} strong tone="text-church-pos" />
         </div>

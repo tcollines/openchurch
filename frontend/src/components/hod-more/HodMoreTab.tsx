@@ -27,6 +27,8 @@ import {
   Trash2,
   UserPlus,
   Users,
+  Cake,
+  HandCoins,
 } from 'lucide-react';
 import {
   Avatar,
@@ -100,6 +102,7 @@ type Extra = { label: string; sub: string; icon: React.ElementType; tone: 'amber
 const DEPT_EXTRAS: Partial<Record<DepartmentCode, Extra[]>> = {
   [DepartmentCode.FINANCE]: [
     { label: 'Service collections', sub: 'Offertory, tithe and partnership', icon: Coins, tone: 'amber', to: '/finance/collections' },
+    { label: 'Other income', sub: 'Contributions, fundraising, donations', icon: HandCoins, tone: 'lime', to: '/finance/income' },
     { label: 'Partners', sub: 'Pledges and giving history', icon: HeartHandshake, tone: 'lime', to: '/finance/partners' },
     { label: 'Pay-out queue', sub: 'Approved requisitions waiting', icon: Receipt, tone: 'red', to: '/finance/outflows' },
   ],
@@ -116,6 +119,8 @@ const DEPT_EXTRAS: Partial<Record<DepartmentCode, Extra[]>> = {
     { label: 'Team & duty', sub: 'Who’s on duty at the door', icon: Users, tone: 'lime', to: '/airport-stars/attendance' },
   ],
   [DepartmentCode.TELE_PASTORING]: [
+    { label: 'BENMP', sub: 'Church partnership banked separately · record payments', icon: HandCoins, tone: 'lime', to: '/tele-pastoring/benmp' },
+    { label: 'Birthdays', sub: 'This month’s birthdays · celebrate at month end', icon: Cake, tone: 'amber', to: '/tele-pastoring/birthdays' },
     { label: 'Absentees', sub: 'Members who missed 3 in a row', icon: PhoneCall, tone: 'violet', to: '/tele-pastoring/absentees' },
     { label: 'Souls pipeline', sub: 'Who’s in week 1, 2, 3, 4', icon: Sparkles, tone: 'lime', to: '/tele-pastoring/souls' },
   ],
