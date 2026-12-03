@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   Check,
@@ -71,7 +71,7 @@ import {
   TextAreaInput,
 } from '@/components/ui/FormControls';
 import { HodMoreTab } from '@/components/hod-more/HodMoreTab';
-import { BenmpMemberPage, BenmpPage, BirthdayBanner, BirthdaysPage } from './BenmpAndBirthdays';
+import { BenmpMemberPage, BenmpPage, BirthdayBanner, BirthdaysPage, TeleMemberPage } from './BenmpAndBirthdays';
 import { SoulWonTab } from './SoulsWon';
 import { FirstTimersView, FollowupSwitch, MemberFilterForm, MemberFilters, NO_FILTERS, activeFilterLabels } from './FirstTimers';
 
@@ -571,10 +571,9 @@ const TeleMembersDashboardView: React.FC = () => {
   const members = AttendanceAndMemberService.getMembers(activeTenantId);
   const services = AttendanceAndMemberService.getServices(activeTenantId);
   const allAtt = AttendanceAndMemberService.getServiceAttendance(activeTenantId);
-  const reachouts = TelePastoringService.getReachouts(activeTenantId);
+  const navigate = useNavigate();
 
   const [search, setSearch] = useState('');
-  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [filters, setFilters] = useState<MemberFilters>(NO_FILTERS);
   const [filterOpen, setFilterOpen] = useState(false);
 
@@ -641,8 +640,6 @@ const TeleMembersDashboardView: React.FC = () => {
     />
   );
 
-  const inspectMember = members.find((m) => m.id === selectedMemberId) ?? null;
-
   return (
     <>
       <PageHeader title="Members" subtitle="Attendance and pastoral history for every member." />
@@ -694,7 +691,7 @@ const TeleMembersDashboardView: React.FC = () => {
           const pct = services.length > 0 ? Math.round((attended / services.length) * 100) : 0;
           return (
             <div key={m.id} className="flex items-center gap-3 py-3 min-h-[64px]">
-              <button type="button" onClick={() => setSelectedMemberId(m.id)} className="flex-1 min-w-0 flex items-center gap-3 text-left">
+              <button type="button" onClick={() => navigate(`/tele-pastoring/members/${m.id}`)} className="flex-1 min-w-0 flex items-center gap-3 text-left">
                 <Avatar name={m.fullName} />
                 <span className="flex-1 min-w-0 flex flex-col gap-0.5">
                   <span className="text-[15px] font-semibold truncate">{m.fullName}</span>
@@ -727,38 +724,6 @@ const TeleMembersDashboardView: React.FC = () => {
         {filterForm}
       </MobileSheet>
 
-      <MobileSheet
-        open={Boolean(inspectMember)}
-        onClose={() => setSelectedMemberId(null)}
-        title={inspectMember?.fullName ?? ''}
-        subtitle={`${inspectMember?.phoneNumber ?? ''} • ${inspectMember?.residence ?? ''}`}
-      >
-        {inspectMember && (
-          <div className="space-y-4">
-            <h4 className="text-xs font-semibold text-church-muted">
-              Pastoral Reachout History
-            </h4>
-            {reachouts.filter((r) => r.memberId === inspectMember.id).length === 0 ? (
-              <p className="text-xs text-church-muted">No reachout reports logged yet.</p>
-            ) : (
-              reachouts
-                .filter((r) => r.memberId === inspectMember.id)
-                .map((r) => (
-                  <div
-                    key={r.id}
-                    className="p-3 rounded-2xl bg-church-soft border border-church-line text-xs space-y-1"
-                  >
-                    <div className="flex justify-between font-bold">
-                      <span>{r.mode.replace('_', ' ')}</span>
-                      <span>{formatDate(r.reachoutDate)}</span>
-                    </div>
-                    <p className="text-church-muted">{r.comment}</p>
-                  </div>
-                ))
-            )}
-          </div>
-        )}
-      </MobileSheet>
     </>
   );
 };
@@ -777,6 +742,7 @@ export const TelePastoringModule: React.FC = () => {
       <Route path="souls" element={<SoulsFourWeekTrackerView />} />
       <Route path="first-timers" element={<FirstTimersView />} />
       <Route path="members" element={<TeleMembersDashboardView />} />
+      <Route path="members/:memberId" element={<TeleMemberPage />} />
       <Route path="benmp" element={<BenmpPage />} />
       <Route path="benmp/:memberId" element={<BenmpMemberPage />} />
       <Route path="birthdays" element={<BirthdaysPage />} />

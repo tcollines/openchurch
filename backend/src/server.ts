@@ -1060,6 +1060,7 @@ app.get('/api/bootstrap', requireTenantAuth, async (req: TenantRequest, res) => 
       discipleshipLessons,
       firstTimerFollowups,
       benmpPayments,
+      benmpPledges,
     ] = await Promise.all([
       isPlatform
         ? prisma.tenant.findMany({ orderBy: { name: 'asc' } })
@@ -1112,6 +1113,7 @@ app.get('/api/bootstrap', requireTenantAuth, async (req: TenantRequest, res) => 
       prisma.discipleshipLesson.findMany({ where: tenantFilter, orderBy: [{ courseId: 'asc' }, { position: 'asc' }] }),
       prisma.firstTimerFollowup.findMany({ where: tenantFilter }),
       prisma.benmpPayment.findMany({ where: tenantFilter, orderBy: { paidOn: 'desc' } }),
+      prisma.benmpPledge.findMany({ where: tenantFilter }),
     ]);
 
     const requisitions = requisitionsRaw.map((r) => ({
@@ -1161,6 +1163,7 @@ app.get('/api/bootstrap', requireTenantAuth, async (req: TenantRequest, res) => 
       discipleshipLessons,
       firstTimerFollowups,
       benmpPayments,
+      benmpPledges,
     });
   } catch (err: unknown) {
     res.status(500).json({
@@ -1759,6 +1762,7 @@ app.post('/api/admin/reset-church-data', requireTenantAuth, async (req: TenantRe
       prisma.discipleshipCourse.deleteMany(t),
       prisma.firstTimerFollowup.deleteMany(t),
       prisma.benmpPayment.deleteMany(t),
+      prisma.benmpPledge.deleteMany(t),
       prisma.requisitionAccountability.deleteMany(t),
       prisma.soulFollowupWeek.deleteMany(t),
       prisma.soulWon.deleteMany(t),
@@ -3574,6 +3578,7 @@ const SYNC_MODELS: Record<string, Prisma.ModelName> = {
   discipleshipLessons: 'DiscipleshipLesson',
   firstTimerFollowups: 'FirstTimerFollowup',
   benmpPayments: 'BenmpPayment',
+  benmpPledges: 'BenmpPledge',
 };
 
 type SyncOp = { entity: string; op: 'upsert' | 'delete'; id: string; record?: Record<string, unknown> };

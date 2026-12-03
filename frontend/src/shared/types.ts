@@ -500,3 +500,16 @@ export interface BenmpPayment {
   recordedBy: string | null;
   createdAt: string;
 }
+
+/** What a member promises to give to BENMP each month. One per member. */
+export interface BenmpPledge {
+  id: string;
+  tenantId: string;
+  memberId: string;
+  monthlyAmount: number;
+  startsOn: string; // YYYY-MM
+  active: boolean;
+  recordedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

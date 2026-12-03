@@ -39,6 +39,7 @@ import {
   DiscipleshipLesson,
   FirstTimerFollowup,
   BenmpPayment,
+  BenmpPledge,
   AccountabilityItem,
   RequisitionLineItem,
   Service,
@@ -119,7 +120,7 @@ const migrateDb = (db: OpenChurchDatabase): OpenChurchDatabase => {
     db.requisitionAccountabilities = [];
     changed = true;
   }
-  for (const k of ['discipleshipClasses', 'discipleshipEnrollments', 'discipleshipAttendance', 'discipleshipSettings', 'discipleshipCourses', 'discipleshipLessons', 'firstTimerFollowups', 'benmpPayments'] as const) {
+  for (const k of ['discipleshipClasses', 'discipleshipEnrollments', 'discipleshipAttendance', 'discipleshipSettings', 'discipleshipCourses', 'discipleshipLessons', 'firstTimerFollowups', 'benmpPayments', 'benmpPledges'] as const) {
     if (!Array.isArray(db[k])) {
       (db as unknown as Record<string, unknown[]>)[k] = [];
       changed = true;
@@ -193,6 +194,7 @@ const SYNCED_KEYS = [
   'discipleshipLessons',
   'firstTimerFollowups',
   'benmpPayments',
+  'benmpPledges',
 ] as const;
 type SyncedKey = (typeof SYNCED_KEYS)[number];
 type WithId = { id: string; tenantId?: string };
@@ -603,6 +605,7 @@ export const PlatformService = {
         draft.discipleshipLessons = keepOther(draft.discipleshipLessons);
         draft.firstTimerFollowups = keepOther(draft.firstTimerFollowups);
         draft.benmpPayments = keepOther(draft.benmpPayments);
+        draft.benmpPledges = keepOther(draft.benmpPledges);
 
         // Keep core departments (remove custom departments for this church)
         if (remoteDepartments && remoteDepartments.length > 0) {
@@ -699,6 +702,7 @@ export const PlatformService = {
         if (Array.isArray(snap.discipleshipLessons)) draft.discipleshipLessons = snap.discipleshipLessons;
         if (Array.isArray(snap.firstTimerFollowups)) draft.firstTimerFollowups = snap.firstTimerFollowups;
         if (Array.isArray(snap.benmpPayments)) draft.benmpPayments = snap.benmpPayments;
+        if (Array.isArray(snap.benmpPledges)) draft.benmpPledges = snap.benmpPledges.map((p) => ({ ...p, monthlyAmount: Number(p.monthlyAmount) }));
         if (Array.isArray(snap.subscriptionPayments)) {
           draft.subscriptionPayments = snap.subscriptionPayments.map((p) => ({
             ...p,
@@ -4438,6 +4442,79 @@ export const BenmpService = {
   remove(paymentId: string): void {
     saveDb((draft) => {
       draft.benmpPayments = (draft.benmpPayments ?? []).filter((p) => p.id !== paymentId);
+    });
+  },
+
+  /* ── Pledges: what each member promises to give every month ── */
+
+  /** The member's pledge, active or stopped (null if they never pledged). */
+  pledgeFor(tenantId: string, memberId: string): BenmpPledge | null {
+    return (dbCache.benmpPledges ?? []).find((p) => p.tenantId === tenantId && p.memberId === memberId) ?? null;
+  },
+
+  pledges(tenantId: string): BenmpPledge[] {
+    return (dbCache.benmpPledges ?? []).filter((p) => p.tenantId === tenantId && p.active);
+  },
+
+  /** Set or change a member's monthly pledge (one pledge per member). */
+  setPledge(input: { tenantId: string; memberId: string; monthlyAmount: number; startsOn: string; recordedBy: string | null }): BenmpPledge {
+    const member = dbCache.members.find((m) => m.id === input.memberId && m.tenantId === input.tenantId);
+    if (!member) throw new Error('Pick the member who is pledging.');
+    if (!(input.monthlyAmount > 0)) throw new Error('Enter how much they pledge each month.');
+    if (!/^\d{4}-\d{2}$/.test(input.startsOn)) throw new Error('Pick the month the pledge starts.');
+    const now = new Date().toISOString();
+    const existing = BenmpService.pledgeFor(input.tenantId, member.id);
+    const pledge: BenmpPledge = {
+      id: existing?.id ?? uid('bp'),
+      tenantId: input.tenantId,
+      memberId: member.id,
+      monthlyAmount: input.monthlyAmount,
+      startsOn: input.startsOn,
+      active: true,
+      recordedBy: input.recordedBy,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+    saveDb((draft) => {
+      draft.benmpPledges = [...(draft.benmpPledges ?? []).filter((p) => p.id !== pledge.id), pledge];
+    });
+    return pledge;
+  },
+
+  /** Stop a pledge: the member no longer shows under "Not cleared". Their payments stay. */
+  stopPledge(tenantId: string, memberId: string): void {
+    const existing = BenmpService.pledgeFor(tenantId, memberId);
+    if (!existing) return;
+    const stopped = { ...existing, active: false, updatedAt: new Date().toISOString() };
+    saveDb((draft) => {
+      draft.benmpPledges = (draft.benmpPledges ?? []).map((p) => (p.id === stopped.id ? stopped : p));
+    });
+  },
+
+  /** What a member paid in a month (YYYY-MM). */
+  paidIn(tenantId: string, memberId: string, ym: string): number {
+    return BenmpService.total(BenmpService.forMember(tenantId, memberId).filter((p) => p.paidOn.startsWith(ym)));
+  },
+
+  /** Every active pledge for a month (YYYY-MM): pledged, paid and what's left. Shortest-paid first. */
+  monthStatus(tenantId: string, ym: string): { memberId: string; pledge: BenmpPledge; paid: number; left: number; cleared: boolean }[] {
+    return BenmpService.pledges(tenantId)
+      .filter((p) => p.startsOn <= ym)
+      .map((pledge) => {
+        const paid = BenmpService.paidIn(tenantId, pledge.memberId, ym);
+        const left = Math.max(0, pledge.monthlyAmount - paid);
+        return { memberId: pledge.memberId, pledge, paid, left, cleared: left === 0 };
+      })
+      .sort((a, b) => Number(a.cleared) - Number(b.cleared) || b.left - a.left);
+  },
+
+  /** BENMP partners: members who have paid BENMP at least once. */
+  partners(tenantId: string): { memberId: string; pledge: BenmpPledge | null; total: number; lastPaidOn: string }[] {
+    const byMember = new Map<string, BenmpPayment[]>();
+    for (const p of BenmpService.list(tenantId)) byMember.set(p.memberId, [...(byMember.get(p.memberId) ?? []), p]);
+    return [...byMember.entries()].map(([memberId, list]) => {
+      const pledge = BenmpService.pledgeFor(tenantId, memberId);
+      return { memberId, pledge: pledge?.active ? pledge : null, total: BenmpService.total(list), lastPaidOn: list[0].paidOn };
     });
   },
 };

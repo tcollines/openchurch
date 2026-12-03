@@ -188,6 +188,7 @@ model Tenant {
   discipleshipLessons         DiscipleshipLesson[]
   firstTimerFollowups         FirstTimerFollowup[]
   benmpPayments               BenmpPayment[]
+  benmpPledges                BenmpPledge[]
 
   @@map("tenants")
 }
@@ -881,4 +882,22 @@ model BenmpPayment {
   @@index([tenantId, memberId])
   @@index([tenantId, paidOn])
   @@map("benmp_payments")
+}
+
+/// What a member has promised to give to BENMP each month. One pledge per member.
+model BenmpPledge {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  memberId      String   @map("member_id") @db.Uuid
+  monthlyAmount Float    @map("monthly_amount")
+  startsOn      String   @map("starts_on") // YYYY-MM (first month the pledge applies)
+  active        Boolean  @default(true)
+  recordedBy    String?  @map("recorded_by") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, memberId], map: "benmp_pledges_tenant_id_member_id_key")
+  @@map("benmp_pledges")
 }

@@ -254,7 +254,9 @@ export const ADMIN_DEPT_VIEWS: { prefix: string; key: string; label: string; rol
 ];
 
 /** Screens opened from More / Inspect: own back arrow, no greeting header, no bottom bar on phones. */
-const SUB_PAGE = /^\/(admin\/(inspect|requests|contributions|team|profile|subscription|bacentas)|platform\/tenants\/(?!new)[^/]+|airport-stars\/members\/[^/]+|tele-pastoring\/(benmp|birthdays)|notifications)/;
+const SUB_PAGE = /^\/(admin\/(inspect|requests|contributions|team|profile|subscription|bacentas)|platform\/tenants\/(?!new)[^/]+|airport-stars\/members\/[^/]+|tele-pastoring\/(benmp|birthdays|members\/[^/]+)|notifications)/;
+// Tele Pastoring pages that draw their own back row: one header, also when the Administrator is inside the department.
+const OWN_HEADER = /^\/tele-pastoring\/(benmp|birthdays|members\/[^/]+)/;
 
 const today = () =>
   new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -279,7 +281,7 @@ export const ResponsiveShell: React.FC<{ children: React.ReactNode }> = ({ child
       ? getNavItemsForRole(adminDept.role)
       : getNavItemsForRole(user.role).filter((item) => !(user.role === UserRole.PLATFORM_ADMIN && item.to === '/admin/overview' && !tenant))
   ).map((item) => (item.to.includes(':dept') ? { ...item, to: item.to.replace(':dept', customDeptId) } : item));
-  const subPage = !adminDept && SUB_PAGE.test(pathname);
+  const subPage = (!adminDept || OWN_HEADER.test(pathname)) && SUB_PAGE.test(pathname);
   const backToInspect = () => adminDept && navigate(`/admin/inspect/${adminDept.key === 'dept' ? customDeptId : adminDept.key}`);
   // Admin pages opened from More (Subscription, tools) keep the More tab highlighted.
   const moreAlias = (to: string) =>
@@ -446,7 +448,7 @@ export const ResponsiveShell: React.FC<{ children: React.ReactNode }> = ({ child
 
         {/* ── Web: top bar ── */}
         <div className="hidden md:flex items-center justify-between gap-3 px-10 pt-6">
-          {adminDept ? (
+          {adminDept && !subPage ? (
             <div className="flex items-center gap-3 min-w-0">
               <button type="button" onClick={backToInspect} aria-label={`Back to inspect ${deptLabel}`} className="w-10 h-10 shrink-0 rounded-xl bg-white flex items-center justify-center oc-press">
                 <ChevronLeft className="w-[18px] h-[18px]" />
