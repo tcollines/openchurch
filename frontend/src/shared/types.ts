@@ -271,6 +271,10 @@ export interface FinanceTransaction {
   /** Other income only: CONTRIBUTIONS | FUNDRAISING | DONATION | OTHER. The purpose goes in description. */
   incomeSource?: string | null;
   receivedFrom?: string;
+  /** Set when the Administrator corrects the entry. editNote says what it was, e.g. "Date was 15 Nov 2026". */
+  editedBy?: string | null;
+  editedAt?: string | null;
+  editNote?: string;
 }
 
 export interface FellowshipUnit {

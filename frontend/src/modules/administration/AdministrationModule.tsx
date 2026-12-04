@@ -102,6 +102,7 @@ import { BudgetCard } from './BudgetCard';
 import { AddDepartmentSheet } from './AddDepartmentSheet';
 import { customDeptLook, departmentLabel } from '@/shared/deptLook';
 import { churchContributions, churchRequests, ChurchProfilePage, ContributionsPage, InspectDepartmentPage, RequestsPage, teamAttendance, TeamAttendancePage } from './AdminTools';
+import { EntrySheet } from '@/modules/finance/EditEntry';
 
 /* ── shared bits ─────────────────────────────────────────────── */
 
@@ -878,9 +879,13 @@ const AdminFinanceOversightTab: React.FC = () => {
 
   // Only the church pool shows here: partnership, confirmed bacenta money, midweek & special services,
   // other income — and what was spent. Sunday tithe & offertory are recorded only.
-  const txs = FinanceService.getTransactions(activeTenantId).filter(
-    (t) => inPeriod(t.transactionDate) && (t.type === FinanceType.EXPENSE || isChurchMoney(t))
-  );
+  const allTx = FinanceService.getTransactions(activeTenantId).filter((t) => inPeriod(t.transactionDate));
+  const txs = allTx.filter((t) => t.type === FinanceType.EXPENSE || isChurchMoney(t));
+  // Every entry is listed so the Administrator can open and correct it; the totals above count the church pool only.
+  const listTx = [...allTx].sort((a, b) => (b.transactionDate || '').localeCompare(a.transactionDate || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
+  const [openTx, setOpenTx] = useState<string | null>(null);
+  const [done, setDone] = useState<{ text: string; sub?: string } | null>(null);
+  const doneTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pos = FinanceService.partnershipPosition(activeTenantId);
   const sum = (f: (t: (typeof txs)[number]) => boolean) => txs.filter(f).reduce((s, t) => s + t.amount, 0);
   const partIn = sum((t) => t.type === FinanceType.INCOME && t.category === FinanceCategory.PARTNERSHIP);
@@ -960,31 +965,50 @@ const AdminFinanceOversightTab: React.FC = () => {
           </button>
         </div>
         <div className="lg:col-span-3">
-          {txs.length === 0 ? (
+          {done && (
+            <div role="status" className="mb-4 flex items-center gap-2.5 px-3.5 py-3 rounded-2xl bg-church-forest text-white">
+              <span className="w-[26px] h-[26px] rounded-full bg-church-lime text-church-forest flex items-center justify-center shrink-0">
+                <Check className="w-4 h-4" strokeWidth={3} />
+              </span>
+              <span className="flex-1 min-w-0 flex flex-col">
+                <span className="text-sm font-bold">{done.text}</span>
+                {done.sub && <span className="text-xs text-church-mist">{done.sub}</span>}
+              </span>
+            </div>
+          )}
+          {listTx.length === 0 ? (
             <EmptyState icon={Receipt} title="No church money recorded" sub="Partnership, bacenta money, midweek & special services, other income and expenses appear here." />
           ) : (
-            <ListCard title="Transactions" aside={currency}>
-              {txs.map((tx) => {
+            <ListCard title="Transactions" aside={`Tap to view or edit · ${currency}`}>
+              {listTx.map((tx) => {
                 const [I, tone] = lead(tx);
                 const income = tx.type === FinanceType.INCOME;
                 const dept = departments.find((d) => d.id === tx.departmentId);
                 const unit = units.find((u) => u.id === tx.fellowshipUnitId);
-                const svc = income && isPoolServiceCollection(tx) ? services.find((x) => x.id === tx.serviceId) : null;
+                const svc = income && tx.serviceId ? services.find((x) => x.id === tx.serviceId) : null;
+                const isUnitTx = isUnit(tx);
                 const what = income
                   ? tx.category === FinanceCategory.PARTNERSHIP
                     ? 'Partnership'
                     : tx.category === FinanceCategory.OTHER_INCOME
                       ? `Other income · ${(INCOME_SOURCE_LABEL[tx.incomeSource || 'OTHER'] ?? 'Other').toLowerCase()}`
-                      : svc
-                        ? `${svc.category === 'SPECIAL' ? 'Special' : 'Midweek'} service · ${tx.category === FinanceCategory.TITHE ? 'tithe' : 'offertory'}`
-                        : 'Bacenta money · received by Finance'
+                      : isUnitTx
+                        ? tx.receiptStatus === 'PENDING'
+                          ? 'Bacenta money · waiting for Finance'
+                          : tx.receiptStatus === 'REJECTED'
+                            ? 'Bacenta money · not received'
+                            : 'Bacenta money · received by Finance'
+                        : svc
+                          ? `${svc.category === 'SPECIAL' ? 'Special' : svc.category === 'MIDWEEK' ? 'Midweek' : 'Sunday'} service · ${tx.category === FinanceCategory.TITHE ? 'tithe' : 'offertory'}${isPoolServiceCollection(tx) ? '' : ' · recorded only'}`
+                          : `${catLabel(tx.category)} · recorded only`
                   : `${dept ? departmentLabel(dept) : catLabel(tx.category)} · from church money`;
                 return (
                   <Row
                     key={tx.id}
+                    onClick={() => setOpenTx(tx.id)}
                     lead={<Tile icon={I} tone={tone} />}
                     title={unit?.name ?? svc?.title ?? (tx.description || catLabel(tx.category))}
-                    sub={`${what} · ${formatDate(tx.transactionDate).replace(/\s\d{4}$/, '')}`}
+                    sub={`${tx.editedAt ? 'Edited · ' : ''}${what} · ${formatDate(tx.transactionDate).replace(/\s\d{4}$/, '')}`}
                     trail={
                       <span className={`oc-num text-[15px] whitespace-nowrap ${income ? 'text-church-pos' : 'text-church-neg'}`}>
                         {income ? '+' : '−'}
@@ -999,6 +1023,17 @@ const AdminFinanceOversightTab: React.FC = () => {
         </div>
       </div>
       <AdminReportSheet open={reportOpen} onClose={() => setReportOpen(false)} />
+      <EntrySheet
+        txId={openTx}
+        onClose={() => setOpenTx(null)}
+        onDone={(text, sub) => {
+          setOpenTx(null);
+          setDone({ text, sub });
+          if (doneTimer.current) clearTimeout(doneTimer.current);
+          doneTimer.current = setTimeout(() => setDone(null), 6000);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+      />
     </>
   );
 };

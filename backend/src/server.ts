@@ -2651,6 +2651,118 @@ app.post(
   }
 );
 
+/* ── Administrator corrects or deletes a money entry ───────────────────────────────────────────── */
+
+const isChurchAdmin = (role?: string) => role === 'ADMIN' || role === 'PLATFORM_ADMIN';
+
+/** A requisition's paid amount always equals the payouts still on record (safe to run more than once). */
+async function recomputeRequisitionPaid(db: TxClient, tenantId: string, requisitionId: string | null) {
+  if (!requisitionId) return;
+  const reqRow = await db.requisition.findFirst({ where: { id: requisitionId, tenantId } });
+  if (!reqRow) return;
+  const paid = await db.financeTransaction.aggregate({
+    where: { tenantId, requisitionId, type: 'EXPENSE' },
+    _sum: { amount: true },
+  });
+  const amountPaid = Number(paid._sum.amount || 0);
+  const ask = Math.max(0, reqRow.totalAmount - (reqRow.deptContributionAmount || 0));
+  const status = amountPaid >= ask && ask > 0 ? 'PAID' : reqRow.status === 'PAID' ? 'APPROVED' : reqRow.status;
+  await db.requisition.update({ where: { id: reqRow.id }, data: { amountPaid, status } });
+}
+
+app.patch('/api/finance/transactions/:id', requireTenantAuth, async (req: TenantRequest, res) => {
+  const tenantId = resolveTargetTenantId(req);
+  if (!tenantId || !isChurchAdmin(req.userRole)) {
+    res.status(403).json({ error: 'Only the church Administrator can edit money entries' });
+    return;
+  }
+  try {
+    const id = String(req.params.id || '');
+    const existing = await prisma.financeTransaction.findFirst({ where: { id, tenantId } });
+    if (!existing) {
+      res.status(404).json({ error: 'Entry not found' });
+      return;
+    }
+    const b = (req.body || {}) as Record<string, unknown>;
+    const data: Record<string, unknown> = {};
+    if (b.amount !== undefined) {
+      const amount = Number(b.amount);
+      if (!(amount > 0)) {
+        res.status(400).json({ error: 'Amount must be more than zero' });
+        return;
+      }
+      if (existing.category === 'REQUISITION_PAYOUT' && amount !== existing.amount) {
+        res.status(400).json({ error: 'A requisition payout keeps its amount. You can fix its date and details.' });
+        return;
+      }
+      data.amount = amount;
+    }
+    if (b.transactionDate !== undefined) {
+      const d = String(b.transactionDate);
+      if (!/^\d{4}-\d{2}-\d{2}/.test(d)) {
+        res.status(400).json({ error: 'Pick a valid date' });
+        return;
+      }
+      data.transactionDate = d.slice(0, 10);
+    }
+    if (b.category !== undefined) {
+      const c = String(b.category);
+      const okSwap = ['OFFERTORY', 'TITHE'].includes(existing.category) && ['OFFERTORY', 'TITHE'].includes(c);
+      if (c !== existing.category && !okSwap) {
+        res.status(400).json({ error: 'Only offertory and tithe can be switched' });
+        return;
+      }
+      data.category = c;
+    }
+    if (b.serviceId !== undefined) {
+      const sid = asClientUuid(b.serviceId) || null;
+      if (sid) {
+        const srv = await prisma.service.findFirst({ where: { id: sid, tenantId } });
+        if (!srv) {
+          res.status(400).json({ error: 'That service was not found' });
+          return;
+        }
+      }
+      data.serviceId = sid;
+    }
+    for (const k of ['paymentMethod', 'referenceCode', 'description', 'receivedFrom', 'incomeSource'] as const) {
+      if (b[k] !== undefined) data[k] = b[k] === null ? null : String(b[k]).trim();
+    }
+    if (data.paymentMethod === '') delete data.paymentMethod;
+    data.editedBy = asClientUuid(req.userId) || null;
+    data.editedAt = new Date();
+    data.editNote = String(b.editNote ?? '').slice(0, 300);
+    const updated = await prisma.financeTransaction.update({ where: { id: existing.id }, data });
+    res.json(updated);
+  } catch (err: unknown) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Could not save the change' });
+  }
+});
+
+app.delete('/api/finance/transactions/:id', requireTenantAuth, async (req: TenantRequest, res) => {
+  const tenantId = resolveTargetTenantId(req);
+  if (!tenantId || !isChurchAdmin(req.userRole)) {
+    res.status(403).json({ error: 'Only the church Administrator can delete money entries' });
+    return;
+  }
+  try {
+    const id = String(req.params.id || '');
+    const existing = await prisma.financeTransaction.findFirst({ where: { id, tenantId } });
+    if (!existing) {
+      // Already gone (for example removed by the phone's sync first): nothing to do.
+      res.json({ deleted: false, id });
+      return;
+    }
+    await prisma.$transaction(async (db) => {
+      await db.financeTransaction.delete({ where: { id: existing.id } });
+      await recomputeRequisitionPaid(db, tenantId, existing.requisitionId);
+    });
+    res.json({ deleted: true, id });
+  } catch (err: unknown) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Could not delete the entry' });
+  }
+});
+
 app.post('/api/finance/expenses', requireTenantAuth, async (req: TenantRequest, res) => {
   const tenantId = resolveTargetTenantId(req);
   if (!tenantId) {
@@ -3630,7 +3742,14 @@ async function applySyncOp(db: TxClient, tenantId: string, op: SyncOp, role = ''
     throw Object.assign(new Error('Record belongs to another church'), { permanent: true });
   }
   if (op.op === 'delete') {
+    // Money entries can only be deleted by the church Administrator.
+    if (model === 'FinanceTransaction' && existing && !['ADMIN', 'PLATFORM_ADMIN'].includes(role)) {
+      throw Object.assign(new Error('Only the church Administrator can delete money entries'), { permanent: true });
+    }
     await delegate.deleteMany({ where: { id: op.id, tenantId } });
+    if (model === 'FinanceTransaction' && existing) {
+      await recomputeRequisitionPaid(db, tenantId, (existing as { requisitionId?: string | null }).requisitionId ?? null);
+    }
     return;
   }
   const rec = { ...(op.record || {}) };

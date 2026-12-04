@@ -536,6 +536,10 @@ model FinanceTransaction {
   transactionDate  String          @map("transaction_date")
   recordedBy       String?         @map("recorded_by") @db.Uuid
   createdAt        DateTime        @default(now()) @map("created_at")
+  /// Set when the Administrator corrects an entry: who, when, and what it was (e.g. "Date was 15 Nov 2026").
+  editedBy         String?         @map("edited_by") @db.Uuid
+  editedAt         DateTime?       @map("edited_at")
+  editNote         String          @default("") @map("edit_note")
 
   tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   service        Service?        @relation(fields: [serviceId], references: [id], onDelete: SetNull)

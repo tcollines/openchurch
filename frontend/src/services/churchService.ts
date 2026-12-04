@@ -15,7 +15,7 @@ import {
   UserRole,
   WorkflowStatus,
 } from '@/shared/enums';
-import { formatPhoneNumber, getChildAgeGroup } from '@/shared/formatters';
+import { formatDate, formatPhoneNumber, getChildAgeGroup } from '@/shared/formatters';
 import {
   AbsenteeFollowup,
   Child,
@@ -2188,6 +2188,87 @@ export const FinanceService = {
       midweek: sumCat('MIDWEEK'),
       special: sumCat('SPECIAL'),
     };
+  },
+
+  /* ── Administrator corrects or deletes a money entry ── */
+
+  getTransaction(tenantId: string, id: string): FinanceTransaction | null {
+    return dbCache.financeTransactions.find((t) => t.tenantId === tenantId && t.id === id) ?? null;
+  },
+
+  /** Correct an entry (Administrator only). Saves on this device, syncs, and tells the server directly. */
+  updateEntry(input: {
+    tenantId: string;
+    id: string;
+    editedBy: string | null;
+    changes: Partial<Pick<FinanceTransaction, 'amount' | 'transactionDate' | 'category' | 'serviceId' | 'paymentMethod' | 'referenceCode' | 'description' | 'receivedFrom' | 'incomeSource'>>;
+  }): FinanceTransaction {
+    const old = FinanceService.getTransaction(input.tenantId, input.id);
+    if (!old) throw new Error('This entry was not found. It may have been deleted.');
+    const c = { ...input.changes };
+    if (c.amount !== undefined && !(Number(c.amount) > 0)) throw new Error('Enter an amount more than zero.');
+    if (old.category === FinanceCategory.REQUISITION_PAYOUT && c.amount !== undefined && Number(c.amount) !== old.amount) {
+      throw new Error('A requisition payout keeps its amount. You can fix its date and details.');
+    }
+    if (c.serviceId) {
+      const srv = dbCache.services.find((x) => x.id === c.serviceId && x.tenantId === input.tenantId);
+      if (!srv) throw new Error('Pick the service this money was collected in.');
+      c.transactionDate = srv.serviceDate.slice(0, 10);
+    }
+    if (c.transactionDate !== undefined && !/^\d{4}-\d{2}-\d{2}/.test(c.transactionDate)) throw new Error('Pick a valid date.');
+    if (old.type === FinanceType.EXPENSE && c.amount !== undefined && Number(c.amount) > old.amount) {
+      const available = partnershipPositionOf(input.tenantId).available + old.amount;
+      if (Number(c.amount) > available) {
+        throw new Error(`Not enough in the church pool. Only ${Math.max(0, available).toLocaleString('en-US')} can be spent here.`);
+      }
+    }
+    const fmt = (d: string) => formatDate(d.slice(0, 10));
+    const notes: string[] = [];
+    if (c.transactionDate !== undefined && c.transactionDate.slice(0, 10) !== old.transactionDate.slice(0, 10)) notes.push(`Date was ${fmt(old.transactionDate)}`);
+    if (c.amount !== undefined && Number(c.amount) !== old.amount) notes.push(`Amount was ${old.amount.toLocaleString('en-US')}`);
+    if (c.category !== undefined && c.category !== old.category) notes.push(`Was ${old.category.toLowerCase()}`);
+    if (c.serviceId !== undefined && c.serviceId !== old.serviceId) {
+      const was = dbCache.services.find((x) => x.id === old.serviceId);
+      if (was) notes.push(`Service was ${was.title}`);
+    }
+    const editNote = notes.length ? notes.join(' · ') : 'Details corrected';
+    const updated: FinanceTransaction = {
+      ...old,
+      ...c,
+      amount: c.amount !== undefined ? Number(c.amount) : old.amount,
+      editedBy: input.editedBy,
+      editedAt: new Date().toISOString(),
+      editNote,
+    };
+    saveDb((draft) => {
+      draft.financeTransactions = draft.financeTransactions.map((t) => (t.id === updated.id ? updated : t));
+    });
+    void apiClient
+      .patch(`/finance/transactions/${updated.id}`, { ...c, editNote }, { tenantId: input.tenantId })
+      .catch(() => {});
+    return updated;
+  },
+
+  /** Delete an entry (Administrator only). A requisition payout gives its money back to the requisition. */
+  async deleteEntry(tenantId: string, id: string): Promise<void> {
+    const old = FinanceService.getTransaction(tenantId, id);
+    if (!old) return;
+    saveDb((draft) => {
+      draft.financeTransactions = draft.financeTransactions.filter((t) => t.id !== id);
+      if (old.requisitionId) {
+        const req = draft.requisitions.find((r) => r.id === old.requisitionId);
+        if (req) {
+          const paid = draft.financeTransactions
+            .filter((t) => t.requisitionId === req.id && t.type === FinanceType.EXPENSE)
+            .reduce((sum, t) => sum + t.amount, 0);
+          const ask = requisitionAsk(req);
+          req.amountPaid = paid;
+          if (req.status === RequisitionStatus.PAID && paid < ask) req.status = RequisitionStatus.APPROVED;
+        }
+      }
+    });
+    // Delete on the server straight away (the sync also sends the delete; both are safe together).
+    await apiClient.delete(`/finance/transactions/${id}`, { tenantId }).catch(() => {});
   },
 
   recordExpense(input: {
