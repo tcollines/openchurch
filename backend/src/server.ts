@@ -700,6 +700,22 @@ app.post('/api/auth/supabase/invite-context', async (req, res) => {
 });
 
 // Retrieve Supabase-hosted Google OAuth initiation URL
+// Opened as a normal page (not fetch): the phone shows a loading page while the server wakes up,
+// instead of a request that iPhone home-screen apps drop ("Load failed").
+app.get('/api/auth/supabase/google', (req, res) => {
+  const queryOrigin = typeof req.query.origin === 'string' ? req.query.origin.trim() : '';
+  const nextPath = typeof req.query.next === 'string' && req.query.next.startsWith('/') ? req.query.next : '/login';
+  const loginHint = typeof req.query.loginHint === 'string' ? req.query.loginHint.trim() : '';
+  const origin = (queryOrigin || process.env.APP_URL || process.env.FRONTEND_ORIGIN || 'http://localhost:5173').replace(/\/+$/, '');
+  if (!/^https?:\/\/[^/\s]+$/.test(origin)) {
+    res.status(400).send('Invalid origin');
+    return;
+  }
+  const redirectUrl = `${origin}${nextPath}`;
+  const hintParam = loginHint ? `&login_hint=${encodeURIComponent(loginHint)}` : '';
+  res.redirect(302, `${SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(redirectUrl)}&prompt=select_account${hintParam}`);
+});
+
 app.get('/api/auth/supabase/google-url', (req, res) => {
   const queryOrigin = typeof req.query.origin === 'string' ? req.query.origin.trim() : '';
   const nextPath =

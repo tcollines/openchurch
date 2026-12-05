@@ -96,6 +96,11 @@ export const LoginPage: React.FC = () => {
     };
   }, [routeSlug]);
 
+  // Wake the server as soon as the sign-in page opens (it sleeps when unused).
+  useEffect(() => {
+    apiClient.warmUp();
+  }, []);
+
   // 2. Handle Supabase callbacks:
   //    a) Email invite tap (type=invite): Verify invite & present the Custom Church Login Page (do NOT skip login!)
   //    b) Google OAuth completion: Exchange session token -> take invited pastor to /setup, others to their dashboard
@@ -181,7 +186,7 @@ export const LoginPage: React.FC = () => {
           tenant?: Tenant | null;
           departments?: Department[];
           users?: User[];
-        }>('/auth/supabase/callback', { accessToken });
+        }>('/auth/supabase/callback', { accessToken }, { retry: true });
 
         if (res?.token && res?.user) {
           sessionStorage.removeItem(INVITE_SESSION_FLAG);
@@ -239,13 +244,10 @@ export const LoginPage: React.FC = () => {
         params.set('loginHint', targetEmail);
       }
 
-      const res = await apiClient.get<{ url: string }>(`/auth/supabase/google-url?${params.toString()}`);
-      if (res?.url) {
-        window.location.assign(res.url);
-        return;
-      }
-      setError('Could not retrieve Supabase Google sign-in URL from backend.');
-      setIsLoading(false);
+      // Open the sign-in as a normal page instead of a background request: if the server is still
+      // waking up the phone just keeps loading, rather than failing with "Load failed" (iPhone apps).
+      window.location.assign(`${apiClient.getBaseUrl()}/auth/supabase/google?${params.toString()}`);
+      return;
     } catch (err: unknown) {
       sessionStorage.removeItem(INVITE_SESSION_FLAG);
       setError(

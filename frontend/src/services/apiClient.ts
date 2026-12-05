@@ -39,6 +39,8 @@ export const clearStoredToken = (): void => {
 interface RequestOptions {
   headers?: Record<string, string>;
   tenantId?: string;
+  /** Safe to send again if the connection drops (the server gives the same answer). */
+  retry?: boolean;
 }
 
 async function request<T>(
@@ -63,11 +65,32 @@ async function request<T>(
     headers['X-Tenant-Id'] = options.tenantId;
   }
 
-  const res = await fetch(url, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  // GETs (and calls marked retry) try again when the connection drops — e.g. while the server wakes up.
+  // On iPhone a dropped request shows as "Load failed".
+  const attempts = method === 'GET' || options?.retry ? 3 : 1;
+  let res: Response | null = null;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      res = await fetch(url, {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      break;
+    } catch (err) {
+      if (i === attempts - 1) {
+        throw new Error(
+          err instanceof TypeError
+            ? 'Could not reach Open Church. Check your internet connection and try again.'
+            : err instanceof Error
+              ? err.message
+              : 'Network error'
+        );
+      }
+      await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
+    }
+  }
+  if (!res) throw new Error('Could not reach Open Church.');
 
   if (!res.ok) {
     let errorMessage = `API request failed: ${res.status} ${res.statusText}`;
@@ -97,5 +120,9 @@ export const apiClient = {
   delete: <T>(endpoint: string, options?: RequestOptions) =>
     request<T>(endpoint, 'DELETE', undefined, options),
   getBaseUrl: () => API_BASE_URL,
+  /** Wake the server early (it sleeps when unused) so sign-in doesn't wait on it. */
+  warmUp: () => {
+    void fetch(`${API_BASE_URL}/health`, { cache: 'no-store' }).catch(() => {});
+  },
 };
 
