@@ -46,7 +46,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (getStoredToken()) {
       void PlatformService.hydrateFromBackendBootstrap();
     }
-    return unsub;
+    // Keep every phone up to date with what other departments record (e.g. Ushers checking people in
+    // shows up for Administration and Tele Pastoring): refresh when the app comes back to the screen,
+    // when the internet returns, and every minute while it is open. Each refresh first sends this
+    // phone's own waiting changes.
+    let last = Date.now();
+    const refresh = (minGapMs: number) => {
+      if (!getStoredToken() || document.visibilityState !== 'visible') return;
+      if (Date.now() - last < minGapMs) return;
+      last = Date.now();
+      void PlatformService.hydrateFromBackendBootstrap();
+    };
+    const onVisible = () => refresh(15_000);
+    const onOnline = () => refresh(0);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('focus', onVisible);
+    const every = window.setInterval(() => refresh(55_000), 60_000);
+    return () => {
+      unsub();
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('focus', onVisible);
+      window.clearInterval(every);
+    };
   }, []);
 
   const allUsers = PlatformService.getAllUsers();

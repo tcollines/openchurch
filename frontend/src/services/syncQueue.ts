@@ -22,7 +22,7 @@ export type SyncOp = {
 const QUEUE_KEY = 'open_church_sync_queue_v1';
 const FAILED_KEY = 'open_church_sync_failed_v1';
 const BATCH = 25;
-const MAX_TRIES = 8;
+const MAX_TRIES = 40;
 
 const read = (k: string): SyncOp[] => {
   try {

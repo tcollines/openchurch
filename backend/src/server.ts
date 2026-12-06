@@ -2779,6 +2779,76 @@ app.delete('/api/finance/transactions/:id', requireTenantAuth, async (req: Tenan
   }
 });
 
+/* ── BENMP payments: corrected or deleted by Administration or the Tele Pastoring head ─────────── */
+
+const canEditBenmp = (role?: string) => ['ADMIN', 'PLATFORM_ADMIN', 'TELE_HOD'].includes(String(role || ''));
+
+app.patch('/api/benmp/payments/:id', requireTenantAuth, async (req: TenantRequest, res) => {
+  const tenantId = resolveTargetTenantId(req);
+  if (!tenantId || !canEditBenmp(req.userRole)) {
+    res.status(403).json({ error: 'Only Administration or the Tele Pastoring head can edit BENMP payments' });
+    return;
+  }
+  try {
+    const existing = await prisma.benmpPayment.findFirst({ where: { id: String(req.params.id || ''), tenantId } });
+    if (!existing) {
+      res.status(404).json({ error: 'Payment not found' });
+      return;
+    }
+    const b = (req.body || {}) as Record<string, unknown>;
+    const data: Record<string, unknown> = {};
+    if (b.amount !== undefined) {
+      const amount = Number(b.amount);
+      if (!(amount > 0)) {
+        res.status(400).json({ error: 'Amount must be more than zero' });
+        return;
+      }
+      data.amount = amount;
+    }
+    if (b.paidOn !== undefined) {
+      const d = String(b.paidOn).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+        res.status(400).json({ error: 'Pick a valid date' });
+        return;
+      }
+      data.paidOn = d;
+    }
+    if (b.memberId !== undefined) {
+      const mid = asClientUuid(b.memberId);
+      const member = mid ? await prisma.member.findFirst({ where: { id: mid, tenantId }, select: { id: true } }) : null;
+      if (!member) {
+        res.status(400).json({ error: 'That member was not found' });
+        return;
+      }
+      data.memberId = member.id;
+    }
+    if (b.paymentMethod !== undefined && String(b.paymentMethod).trim()) data.paymentMethod = String(b.paymentMethod).trim();
+    if (b.note !== undefined) data.note = String(b.note ?? '').trim();
+    data.editedBy = asClientUuid(req.userId) || null;
+    data.editedAt = new Date();
+    data.editNote = String(b.editNote ?? '').slice(0, 300);
+    const updated = await prisma.benmpPayment.update({ where: { id: existing.id }, data });
+    res.json(updated);
+  } catch (err: unknown) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Could not save the change' });
+  }
+});
+
+app.delete('/api/benmp/payments/:id', requireTenantAuth, async (req: TenantRequest, res) => {
+  const tenantId = resolveTargetTenantId(req);
+  if (!tenantId || !canEditBenmp(req.userRole)) {
+    res.status(403).json({ error: 'Only Administration or the Tele Pastoring head can delete BENMP payments' });
+    return;
+  }
+  try {
+    const id = String(req.params.id || '');
+    const gone = await prisma.benmpPayment.deleteMany({ where: { id, tenantId } });
+    res.json({ deleted: gone.count > 0, id });
+  } catch (err: unknown) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Could not delete the payment' });
+  }
+});
+
 app.post('/api/finance/expenses', requireTenantAuth, async (req: TenantRequest, res) => {
   const tenantId = resolveTargetTenantId(req);
   if (!tenantId) {
@@ -3761,6 +3831,9 @@ async function applySyncOp(db: TxClient, tenantId: string, op: SyncOp, role = ''
     // Money entries can only be deleted by the church Administrator.
     if (model === 'FinanceTransaction' && existing && !['ADMIN', 'PLATFORM_ADMIN'].includes(role)) {
       throw Object.assign(new Error('Only the church Administrator can delete money entries'), { permanent: true });
+    }
+    if (model === 'BenmpPayment' && existing && !['ADMIN', 'PLATFORM_ADMIN', 'TELE_HOD'].includes(role)) {
+      throw Object.assign(new Error('Only Administration or the Tele Pastoring head can delete BENMP payments'), { permanent: true });
     }
     await delegate.deleteMany({ where: { id: op.id, tenantId } });
     if (model === 'FinanceTransaction' && existing) {

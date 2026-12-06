@@ -1,12 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
-import { CalendarDays, Check, HandCoins, MessageCircle, Pencil, Phone, Plus, Search, Send, Sparkles } from 'lucide-react';
+import { CalendarDays, Check, ChevronRight, HandCoins, MessageCircle, Pencil, Phone, Plus, Search, Send, Sparkles, Trash2 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useChurchStoreRefresh } from '@/hooks/useChurchStoreRefresh';
-import { AttendanceAndMemberService, BenmpService, BirthdayService, FellowshipService, TelePastoringService } from '@/services/churchService';
+import { AttendanceAndMemberService, BenmpService, BirthdayService, FellowshipService, PlatformService, TelePastoringService } from '@/services/churchService';
 import { FellowshipUnitType } from '@/shared/enums';
 import { BenmpPayment, Member } from '@/shared/types';
-import { DateInput, HeroAmountInput, MobileSheet, SelectInput, TextInput } from '@/components/ui/FormControls';
+import { DateInput, HeroAmountInput, MobileSheet, SelectInput, TextAreaInput, TextInput } from '@/components/ui/FormControls';
 import { Avatar, Badge, Card, Chips, DarkCard, EmptyState, ListCard, num, PageHeader, Row, Segment, Stats } from '@/components/ui/kit';
 import { BackRow } from '@/modules/platform/CouncilPages';
 
@@ -358,49 +358,264 @@ export const RecordBenmpSheet: React.FC<{ open: boolean; onClose: () => void; on
 };
 
 /** A member's BENMP history — Tele Pastoring and the church Administrator see it. */
+/* ── One BENMP payment: details → edit → or delete with a reason ── */
+
+export const BenmpPaymentSheet: React.FC<{ paymentId: string | null; onClose: () => void; onDone: (text: string, sub?: string) => void }> = ({
+  paymentId,
+  onClose,
+  onDone,
+}) => {
+  const { user, tenant, activeTenantId } = useAuth();
+  const currency = tenant?.currency || 'UGX';
+  const canEdit = ['ADMIN', 'PLATFORM_ADMIN', 'TELE_HOD'].includes(String(user?.role || ''));
+  const payment = paymentId ? BenmpService.list(activeTenantId).find((p) => p.id === paymentId) ?? null : null;
+  const members = AttendanceAndMemberService.getMembers(activeTenantId);
+  const users = PlatformService.getUsersForTenant(activeTenantId);
+  const [mode, setMode] = useState<'view' | 'edit' | 'delete'>('view');
+  const [memberId, setMemberId] = useState('');
+  const [date, setDate] = useState('');
+  const [amount, setAmount] = useState(0);
+  const [method, setMethod] = useState('Cash');
+  const [note, setNote] = useState('');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  if (payment && loadedFor !== payment.id) {
+    setLoadedFor(payment.id);
+    setMode('view');
+    setMemberId(payment.memberId);
+    setDate(payment.paidOn);
+    setAmount(payment.amount);
+    setMethod(payment.paymentMethod || 'Cash');
+    setNote(payment.note || '');
+    setReason('');
+    setError('');
+  }
+  if (!payment) return null;
+  const member = members.find((m) => m.id === payment.memberId);
+  const name = member?.fullName ?? 'Member';
+  const who = (id?: string | null) => users.find((u) => u.id === id)?.fullName ?? '';
+  const monthOf = (d: string) => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`;
+  const head = (
+    <div className="flex items-center gap-3">
+      <Avatar name={name} size={44} />
+      <span className="flex-1 min-w-0 flex flex-col">
+        <span className="text-base font-semibold truncate">{name}</span>
+        <span className="oc-sub">BENMP · banked separately</span>
+      </span>
+      {mode !== 'edit' && <span className="font-display text-xl font-bold text-church-pos whitespace-nowrap">{num(payment.amount)}</span>}
+    </div>
+  );
+
+  if (mode === 'delete') {
+    return (
+      <MobileSheet open onClose={onClose} title="Delete this payment?" subtitle={`${name} · ${num(payment.amount)} · ${fmtDay(payment.paidOn)}`}>
+        <div className="flex flex-col gap-4">
+          {head}
+          <p className="m-0 px-3.5 py-3 rounded-2xl bg-[#FDECEA] text-[#8F1D14] text-sm leading-snug">
+            It will be removed from {name.split(' ')[0]}’s BENMP history and the totals. This can’t be undone.
+          </p>
+          <TextAreaInput label="Reason" value={reason} onChange={setReason} placeholder="e.g. Recorded twice by mistake" rows={2} />
+          <button
+            type="button"
+            disabled={busy || !reason.trim()}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await BenmpService.deletePayment(activeTenantId, payment.id);
+                onDone('BENMP payment deleted', `${name} · ${num(payment.amount)} · ${fmtDay(payment.paidOn)}. Reason: ${reason.trim()}`);
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="oc-press h-14 rounded-2xl bg-church-neg text-white font-bold text-base inline-flex items-center justify-center gap-2 disabled:opacity-50"
+          >
+            <Trash2 className="w-5 h-5" /> {busy ? 'Deleting…' : 'Delete payment'}
+          </button>
+          <button type="button" onClick={() => setMode('view')} className="self-center text-[15px] font-semibold text-church-muted">
+            Keep it
+          </button>
+        </div>
+      </MobileSheet>
+    );
+  }
+
+  if (mode === 'edit') {
+    const movesMonth = date.slice(0, 7) !== payment.paidOn.slice(0, 7);
+    return (
+      <MobileSheet open onClose={onClose} title="Edit payment" subtitle="Fix anything that was entered wrong">
+        <div className="flex flex-col gap-4">
+          {head}
+          <SelectInput
+            label="Member"
+            value={memberId}
+            onChange={setMemberId}
+            options={[...members].sort((x, y) => x.fullName.localeCompare(y.fullName)).map((m) => ({ value: m.id, label: m.fullName }))}
+          />
+          <DateInput label="Date paid" value={date} onChange={setDate} required />
+          {date !== payment.paidOn && <span className="oc-sub -mt-2 text-xs">Was {fmtDay(payment.paidOn)}</span>}
+          <HeroAmountInput label="Amount paid" currency={currency} value={amount} onChange={setAmount} required />
+          <div className="grid grid-cols-2 gap-3">
+            <SelectInput label="Paid by" value={method} onChange={setMethod} options={['Mobile Money', 'Cash', 'Bank Transfer'].map((v) => ({ value: v, label: v }))} />
+            <TextInput label="Note" value={note} onChange={setNote} placeholder="Optional" />
+          </div>
+          {movesMonth && /^\d{4}-\d{2}/.test(date) && (
+            <p className="m-0 px-3.5 py-3 rounded-2xl bg-[#FFF4E0] text-[#7A4500] text-sm leading-snug">
+              This moves the payment to <b>{monthOf(date)}</b>. It will count toward that month’s pledge, not {MONTHS[Number(payment.paidOn.slice(5, 7)) - 1]}’s.
+            </p>
+          )}
+          {error && <p role="alert" className="m-0 text-sm font-semibold text-church-neg">{error}</p>}
+          <button
+            type="button"
+            disabled={!(amount > 0) || !memberId}
+            onClick={() => {
+              setError('');
+              try {
+                const u = BenmpService.updatePayment({
+                  tenantId: activeTenantId,
+                  id: payment.id,
+                  editedBy: user?.id ?? null,
+                  changes: { memberId, paidOn: date, amount, paymentMethod: method, note },
+                });
+                onDone(
+                  u.paidOn.slice(0, 7) !== payment.paidOn.slice(0, 7) ? `Payment updated · moved to ${MONTHS[Number(u.paidOn.slice(5, 7)) - 1]}` : 'Payment updated',
+                  u.editNote && u.editNote !== 'Details corrected' ? `${u.editNote}. Pledges and totals are updated.` : 'Pledges and totals are updated.'
+                );
+              } catch (e) {
+                setError(e instanceof Error ? e.message : 'Could not save.');
+              }
+            }}
+            className="oc-btn-primary w-full !h-14 !text-base disabled:opacity-50"
+          >
+            <Check className="w-5 h-5" /> Save changes
+          </button>
+        </div>
+      </MobileSheet>
+    );
+  }
+
+  const rows: [string, string][] = [
+    ['Date paid', fmtDay(payment.paidOn)],
+    ['Counts for', monthOf(payment.paidOn)],
+    ['Paid by', payment.paymentMethod],
+    ['Note', payment.note || '—'],
+    ['Recorded by', [who(payment.recordedBy), payment.createdAt ? fmtDay(payment.createdAt.slice(0, 10), false) : ''].filter(Boolean).join(' · ') || '—'],
+  ];
+  return (
+    <MobileSheet open onClose={onClose} title="BENMP payment" subtitle={name}>
+      <div className="flex flex-col gap-4">
+        {head}
+        <div className="flex flex-col">
+          {rows.map(([k, v]) => (
+            <div key={k} className="flex justify-between gap-4 py-2.5 border-t border-church-line text-[15px]">
+              <span className="text-church-muted">{k}</span>
+              <span className="font-semibold text-right min-w-0 break-words">{v}</span>
+            </div>
+          ))}
+        </div>
+        {payment.editedAt && (
+          <div className="flex gap-2.5 px-3.5 py-3 rounded-2xl bg-[#FFF4E0] text-[#7A4500]">
+            <Pencil className="w-[18px] h-[18px] shrink-0 mt-0.5" />
+            <span className="flex flex-col gap-0.5 text-sm">
+              <b>
+                Edited{who(payment.editedBy) ? ` by ${who(payment.editedBy)}` : ''} · {fmtDay(payment.editedAt.slice(0, 10))}
+              </b>
+              {payment.editNote && <span>{payment.editNote}</span>}
+            </span>
+          </div>
+        )}
+        {canEdit ? (
+          <>
+            <button type="button" onClick={() => setMode('edit')} className="oc-btn-primary w-full !h-14 !text-base">
+              <Pencil className="w-5 h-5" /> Edit payment
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('delete')}
+              className="oc-press h-[52px] rounded-2xl bg-[#FDECEA] text-church-neg font-bold text-base inline-flex items-center justify-center gap-2"
+            >
+              <Trash2 className="w-5 h-5" /> Delete payment
+            </button>
+            <span className="oc-sub text-center text-[13px]">Administration and the Tele Pastoring head can correct BENMP payments.</span>
+          </>
+        ) : (
+          <span className="oc-sub text-center text-[13px]">Ask Administration or the Tele Pastoring head to correct this payment.</span>
+        )}
+      </div>
+    </MobileSheet>
+  );
+};
+
+/** A member's BENMP history. Tap a payment to see it, and (Administration / Tele Pastoring head) correct or delete it. */
 export const BenmpHistoryCard: React.FC<{ memberId: string; limit?: number }> = ({ memberId, limit }) => {
   const { tenant, activeTenantId } = useAuth();
   const currency = tenant?.currency || 'UGX';
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [done, setDone] = useState<{ text: string; sub?: string } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const list = BenmpService.forMember(activeTenantId, memberId);
   const shown = limit ? list.slice(0, limit) : list;
   const since = list.length ? new Date(`${list[list.length - 1].paidOn}T00:00:00`).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : '';
   return (
-    <Card>
-      <div className="flex justify-between items-baseline gap-3">
-        <h2 className="oc-h2">BENMP</h2>
-        <span className="oc-sub">{list.length ? `Since ${since}` : 'Banked separately'}</span>
-      </div>
-      {list.length === 0 ? (
-        <p className="oc-sub m-0">No BENMP payments recorded yet.</p>
-      ) : (
-        <>
-          <div className="flex items-baseline gap-2 flex-wrap">
-            <span className="oc-num text-2xl">
-              {currency} {num(BenmpService.total(list))}
-            </span>
-            <span className="oc-sub">
-              {list.length} payment{list.length === 1 ? '' : 's'}
-            </span>
-          </div>
-          <div>
-            {shown.map((p) => (
-              <div key={p.id} className="flex justify-between gap-3 py-2.5 border-t border-church-line text-sm">
-                <span className="text-church-muted">
-                  {fmtDay(p.paidOn)}
-                  {p.note ? ` · ${p.note}` : ''}
-                </span>
-                <span className="font-display font-semibold tabular-nums">{num(p.amount)}</span>
-              </div>
-            ))}
-            {limit && list.length > limit && (
-              <p className="oc-sub m-0 pt-2.5 border-t border-church-line">
-                Recorded by Tele Pastoring · {list.length - limit} older payment{list.length - limit === 1 ? '' : 's'}
-              </p>
-            )}
-          </div>
-        </>
-      )}
-    </Card>
+    <>
+      {done && <Toast text={done.text} sub={done.sub} />}
+      <Card>
+        <div className="flex justify-between items-baseline gap-3">
+          <h2 className="oc-h2">BENMP</h2>
+          <span className="oc-sub">{list.length ? `Since ${since}` : 'Banked separately'}</span>
+        </div>
+        {list.length === 0 ? (
+          <p className="oc-sub m-0">No BENMP payments recorded yet.</p>
+        ) : (
+          <>
+            <div className="flex items-baseline gap-2 flex-wrap">
+              <span className="oc-num text-2xl">
+                {currency} {num(BenmpService.total(list))}
+              </span>
+              <span className="oc-sub">
+                {list.length} payment{list.length === 1 ? '' : 's'} · tap one to see or edit
+              </span>
+            </div>
+            <div>
+              {shown.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setOpenId(p.id)}
+                  className="w-full flex justify-between items-center gap-3 py-2.5 border-t border-church-line text-sm text-left"
+                >
+                  <span className="text-church-muted min-w-0 truncate">
+                    {fmtDay(p.paidOn)}
+                    {p.note ? ` · ${p.note}` : ''}
+                    {p.editedAt && <span className="ml-1.5 px-1.5 py-0.5 rounded-lg bg-[#FFF4E0] text-[#7A4500] text-[11px] font-bold">Edited</span>}
+                  </span>
+                  <span className="flex items-center gap-1.5 font-display font-semibold tabular-nums">
+                    {num(p.amount)}
+                    <ChevronRight className="w-4 h-4 text-church-muted" />
+                  </span>
+                </button>
+              ))}
+              {limit && list.length > limit && (
+                <p className="oc-sub m-0 pt-2.5 border-t border-church-line">
+                  Recorded by Tele Pastoring · {list.length - limit} older payment{list.length - limit === 1 ? '' : 's'}
+                </p>
+              )}
+            </div>
+          </>
+        )}
+      </Card>
+      <BenmpPaymentSheet
+        paymentId={openId}
+        onClose={() => setOpenId(null)}
+        onDone={(text, sub) => {
+          setOpenId(null);
+          setDone({ text, sub });
+          if (timer.current) clearTimeout(timer.current);
+          timer.current = setTimeout(() => setDone(null), 6000);
+        }}
+      />
+    </>
   );
 };
 

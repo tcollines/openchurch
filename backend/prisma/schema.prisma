@@ -880,6 +880,10 @@ model BenmpPayment {
   note          String   @default("")
   recordedBy    String?  @map("recorded_by") @db.Uuid
   createdAt     DateTime @default(now()) @map("created_at")
+  /// Set when a payment is corrected: who, when, and what it was (e.g. "Date was 03 Dec 2026").
+  editedBy      String?   @map("edited_by") @db.Uuid
+  editedAt      DateTime? @map("edited_at")
+  editNote      String    @default("") @map("edit_note")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 

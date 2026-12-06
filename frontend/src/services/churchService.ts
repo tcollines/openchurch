@@ -60,7 +60,7 @@ import {
   OpenChurchDatabase,
 } from './seedData';
 import { apiClient, getStoredToken } from './apiClient';
-import { clearSyncQueueForTenant, enqueueSync, flushSync, getPendingOps, retryFailedSync } from './syncQueue';
+import { clearSyncQueueForTenant, enqueueSync, flushSync, getFailedOps, getPendingOps, retryFailedSync } from './syncQueue';
 
 export interface PastorVerificationInfo {
   sent: boolean;
@@ -202,7 +202,7 @@ const listOf = (db: OpenChurchDatabase, k: SyncedKey) => ((db[k] as unknown as W
 
 /** While > 0, saves come from the server and must not be sent back to it. */
 let applyingServerData = 0;
-let retriedFailedThisSession = false;
+let lastFailedRetryAt = 0;
 
 const snapshotSynced = () => {
   const snap = {} as Record<SyncedKey, Map<string, string>>;
@@ -659,6 +659,11 @@ export const PlatformService = {
   /** Pull live multi-tenant snapshot from backend Prisma -> Supabase PostgreSQL once authenticated. */
   async hydrateFromBackendBootstrap(): Promise<void> {
     try {
+      // Changes the server refused earlier get another go (at most every 5 minutes).
+      if (Date.now() - lastFailedRetryAt > 5 * 60_000) {
+        lastFailedRetryAt = Date.now();
+        retryFailedSync();
+      }
       // Send anything still waiting first, so the server's copy is up to date.
       await flushSync();
       const snap = await apiClient.get<Partial<OpenChurchDatabase>>('/bootstrap');
@@ -710,7 +715,8 @@ export const PlatformService = {
           }));
         }
         // Changes made on this phone that haven't reached the server yet stay visible.
-        for (const op of getPendingOps()) {
+        // (Including ones the server refused, so nothing recorded here disappears from this phone.)
+        for (const op of [...getFailedOps(), ...getPendingOps()]) {
           const k = op.entity as SyncedKey;
           if (!SYNCED_KEYS.includes(k)) continue;
           const list = listOf(draft, k).filter((r) => r.id !== op.id);
@@ -722,10 +728,6 @@ export const PlatformService = {
         applyingServerData--;
       }
       // Changes the server refused earlier (e.g. a Bacenta whose leader login wasn't there yet) get another go.
-      if (!retriedFailedThisSession) {
-        retriedFailedThisSession = true;
-        retryFailedSync();
-      }
     } catch {
       // Ignore if token expired or offline
     }
@@ -4518,6 +4520,58 @@ export const BenmpService = {
       draft.benmpPayments = [...(draft.benmpPayments ?? []), payment];
     });
     return payment;
+  },
+
+  /** Correct a BENMP payment (Administration or the Tele Pastoring head). Saves here, syncs, and tells the server directly. */
+  updatePayment(input: {
+    tenantId: string;
+    id: string;
+    editedBy: string | null;
+    changes: Partial<Pick<BenmpPayment, 'memberId' | 'amount' | 'paidOn' | 'paymentMethod' | 'note'>>;
+  }): BenmpPayment {
+    const old = (dbCache.benmpPayments ?? []).find((p) => p.id === input.id && p.tenantId === input.tenantId);
+    if (!old) throw new Error('This payment was not found. It may have been deleted.');
+    const c = { ...input.changes };
+    if (c.amount !== undefined && !(Number(c.amount) > 0)) throw new Error('Enter the amount paid.');
+    if (c.paidOn !== undefined) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(c.paidOn)) throw new Error('Pick the date it was paid.');
+      const t = new Date();
+      const todayIso = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+      if (c.paidOn > todayIso) throw new Error('The date paid can’t be in the future.');
+    }
+    if (c.memberId !== undefined && !dbCache.members.some((m) => m.id === c.memberId && m.tenantId === input.tenantId)) {
+      throw new Error('Pick the member who paid.');
+    }
+    const notes: string[] = [];
+    if (c.paidOn !== undefined && c.paidOn !== old.paidOn) notes.push(`Date was ${formatDate(old.paidOn)}`);
+    if (c.amount !== undefined && Number(c.amount) !== old.amount) notes.push(`Amount was ${old.amount.toLocaleString('en-US')}`);
+    if (c.memberId !== undefined && c.memberId !== old.memberId) {
+      const was = dbCache.members.find((m) => m.id === old.memberId);
+      if (was) notes.push(`Member was ${was.fullName}`);
+    }
+    const editNote = notes.length ? notes.join(' · ') : 'Details corrected';
+    const updated: BenmpPayment = {
+      ...old,
+      ...c,
+      amount: c.amount !== undefined ? Number(c.amount) : old.amount,
+      note: c.note !== undefined ? c.note.trim() : old.note,
+      editedBy: input.editedBy,
+      editedAt: new Date().toISOString(),
+      editNote,
+    };
+    saveDb((draft) => {
+      draft.benmpPayments = (draft.benmpPayments ?? []).map((p) => (p.id === updated.id ? updated : p));
+    });
+    void apiClient.patch(`/benmp/payments/${updated.id}`, { ...c, editNote }, { tenantId: input.tenantId }).catch(() => {});
+    return updated;
+  },
+
+  /** Delete a BENMP payment here and on the server straight away (the sync also sends it; both are safe together). */
+  async deletePayment(tenantId: string, id: string): Promise<void> {
+    saveDb((draft) => {
+      draft.benmpPayments = (draft.benmpPayments ?? []).filter((p) => p.id !== id);
+    });
+    await apiClient.delete(`/benmp/payments/${id}`, { tenantId }).catch(() => {});
   },
 
   remove(paymentId: string): void {

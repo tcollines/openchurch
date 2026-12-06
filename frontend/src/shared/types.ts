@@ -503,6 +503,10 @@ export interface BenmpPayment {
   note: string;
   recordedBy: string | null;
   createdAt: string;
+  /** Set when the payment is corrected. editNote says what it was, e.g. "Date was 03 Dec 2026". */
+  editedBy?: string | null;
+  editedAt?: string | null;
+  editNote?: string;
 }
 
 /** What a member promises to give to BENMP each month. One per member. */
