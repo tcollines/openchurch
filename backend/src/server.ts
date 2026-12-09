@@ -70,6 +70,8 @@ app.use(
       if (
         allowedOrigins.includes(normalized) ||
         normalized.endsWith('.vercel.app') ||
+        // The church's own domain (with or without www, http or https)
+        /^https?:\/\/([a-z0-9-]+\.)*openchurch\.tech$/.test(normalized) ||
         normalized.startsWith('http://localhost:')
       ) {
         callback(null, true);

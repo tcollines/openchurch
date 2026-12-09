@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate, useLocation, useParams } from 'react-router-dom';
+import { Link, useNavigate, useLocation, useParams } from 'react-router-dom';
 import { MapPin, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { apiClient } from '@/services/apiClient';
@@ -418,6 +418,18 @@ export const LoginPage: React.FC = () => {
               Signs in through Google &amp; Supabase. Your church role and departmental permissions load automatically.
             </p>
           )}
+
+          <p className="m-0 text-center text-[13px] leading-relaxed text-church-muted">
+            By continuing you agree to our{' '}
+            <Link to="/terms" className="font-semibold text-church-text underline underline-offset-2">
+              Terms &amp; Conditions
+            </Link>{' '}
+            and{' '}
+            <Link to="/privacy" className="font-semibold text-church-text underline underline-offset-2">
+              Privacy Policy
+            </Link>
+            .
+          </p>
         </div>
       </div>
     </div>
