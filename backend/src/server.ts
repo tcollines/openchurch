@@ -2504,6 +2504,43 @@ app.post('/api/services', requireTenantAuth, async (req: TenantRequest, res) => 
   res.status(201).json({ data: srv });
 });
 
+// Delete a service (Head of Ushers & Airport Stars, or Administration). Its member and children's
+// check-ins go with it; money recorded for it stays in Finance, marked "service deleted".
+const canDeleteService = (role?: string) => ['ADMIN', 'PLATFORM_ADMIN', 'AIRPORT_HOD'].includes(String(role || ''));
+
+app.delete('/api/services/:id', requireTenantAuth, async (req: TenantRequest, res) => {
+  const tenantId = resolveTargetTenantId(req);
+  if (!tenantId || !canDeleteService(req.userRole)) {
+    res.status(403).json({ error: 'Only Administration or the Head of Ushers & Airport Stars can delete a service' });
+    return;
+  }
+  try {
+    const id = String(req.params.id || '');
+    const srv = await prisma.service.findFirst({ where: { id, tenantId } });
+    if (!srv) {
+      res.json({ deleted: false, id });
+      return;
+    }
+    const result = await prisma.$transaction(async (db) => {
+      const money = await db.financeTransaction.findMany({ where: { tenantId, serviceId: srv.id }, select: { id: true, description: true } });
+      for (const tx of money) {
+        const label = `${srv.title} · ${srv.serviceDate} (service deleted)`;
+        await db.financeTransaction.update({
+          where: { id: tx.id },
+          data: { serviceId: null, description: tx.description ? `${tx.description} · ${label}` : label },
+        });
+      }
+      const att = await db.serviceAttendance.deleteMany({ where: { tenantId, serviceId: srv.id } });
+      const kids = await db.childAttendance.deleteMany({ where: { tenantId, serviceId: srv.id } });
+      await db.service.delete({ where: { id: srv.id } });
+      return { checkIns: att.count, children: kids.count, moneyKept: money.length };
+    });
+    res.json({ deleted: true, id, ...result });
+  } catch (err: unknown) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Could not delete the service' });
+  }
+});
+
 app.post('/api/attendance/member', requireTenantAuth, async (req: TenantRequest, res) => {
   const tenantId = resolveTargetTenantId(req);
   if (!tenantId) {
@@ -3833,6 +3870,9 @@ async function applySyncOp(db: TxClient, tenantId: string, op: SyncOp, role = ''
     // Money entries can only be deleted by the church Administrator.
     if (model === 'FinanceTransaction' && existing && !['ADMIN', 'PLATFORM_ADMIN'].includes(role)) {
       throw Object.assign(new Error('Only the church Administrator can delete money entries'), { permanent: true });
+    }
+    if (model === 'Service' && existing && !['ADMIN', 'PLATFORM_ADMIN', 'AIRPORT_HOD'].includes(role)) {
+      throw Object.assign(new Error('Only Administration or the Head of Ushers & Airport Stars can delete a service'), { permanent: true });
     }
     if (model === 'BenmpPayment' && existing && !['ADMIN', 'PLATFORM_ADMIN', 'TELE_HOD'].includes(role)) {
       throw Object.assign(new Error('Only Administration or the Tele Pastoring head can delete BENMP payments'), { permanent: true });

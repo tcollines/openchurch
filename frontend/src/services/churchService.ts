@@ -1386,6 +1386,42 @@ export const AttendanceAndMemberService = {
       .sort((a, b) => b.serviceDate.localeCompare(a.serviceDate));
   },
 
+  /** What goes with a service if it is deleted (shown before confirming). */
+  serviceDeleteImpact(tenantId: string, serviceId: string): { checkIns: number; firstTimers: number; children: number; money: number; moneyCount: number } {
+    const att = dbCache.serviceAttendance.filter((a) => a.tenantId === tenantId && a.serviceId === serviceId);
+    const money = dbCache.financeTransactions.filter((t) => t.tenantId === tenantId && t.serviceId === serviceId);
+    return {
+      checkIns: att.length,
+      firstTimers: att.filter((a) => a.isFirstTimeVisit).length,
+      children: dbCache.childAttendance.filter((c) => c.tenantId === tenantId && c.serviceId === serviceId).length,
+      money: money.reduce((t, x) => t + Number(x.amount || 0), 0),
+      moneyCount: money.length,
+    };
+  },
+
+  /**
+   * Delete a service (Head of Ushers & Airport Stars or Administration). Its member and children's check-ins
+   * are removed; money recorded for it stays in Finance, marked "service deleted". Saved here, synced, and sent
+   * to the server straight away.
+   */
+  async deleteService(tenantId: string, serviceId: string): Promise<void> {
+    const srv = dbCache.services.find((s) => s.id === serviceId && s.tenantId === tenantId);
+    if (!srv) return;
+    const label = `${srv.title} · ${srv.serviceDate} (service deleted)`;
+    saveDb((draft) => {
+      draft.services = draft.services.filter((s) => s.id !== serviceId);
+      draft.serviceAttendance = draft.serviceAttendance.filter((a) => a.serviceId !== serviceId);
+      draft.childAttendance = draft.childAttendance.filter((c) => c.serviceId !== serviceId);
+      draft.financeTransactions = draft.financeTransactions.map((t) =>
+        t.serviceId === serviceId ? { ...t, serviceId: null, description: t.description ? `${t.description} · ${label}` : label } : t
+      );
+      draft.soulsWon = (draft.soulsWon ?? []).map((x) => (x.serviceId === serviceId ? { ...x, serviceId: null } : x));
+      draft.teleReachouts = (draft.teleReachouts ?? []).map((x) => (x.serviceId === serviceId ? { ...x, serviceId: null } : x));
+      draft.requisitions = (draft.requisitions ?? []).map((x) => (x.serviceId === serviceId ? { ...x, serviceId: null } : x));
+    });
+    await apiClient.delete(`/services/${serviceId}`, { tenantId }).catch(() => {});
+  },
+
   createService(input: {
     tenantId: string;
     title: string;

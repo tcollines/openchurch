@@ -6,6 +6,7 @@ import {
   CalendarPlus,
   Check,
   ChevronLeft,
+  MoreHorizontal,
   Plus,
   RotateCcw,
   Search,
@@ -38,6 +39,7 @@ import {
   Tile,
   num,
 } from '@/components/ui/kit';
+import { canDeleteService, ServiceOptionsSheet } from './ServiceManage';
 import { useAuth } from '@/context/AuthContext';
 import { useChurchStoreRefresh } from '@/hooks/useChurchStoreRefresh';
 import {
@@ -174,6 +176,11 @@ const AirportServiceCheckInView: React.FC = () => {
     filter === 'all' ? true : filter === 'in' ? checkedInSet.has(m.id) : !checkedInSet.has(m.id)
   );
 
+  // Service options (open check-in, delete) — delete is for the Head of Ushers & Airport Stars and Administration.
+  const canManageServices = canDeleteService(user?.role);
+  const [optionsFor, setOptionsFor] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; sub?: string } | null>(null);
+
   const openCheckIn = (sid: string) => {
     setSelectedServiceId(sid);
     setFilter('all');
@@ -183,6 +190,20 @@ const AirportServiceCheckInView: React.FC = () => {
 
   const sheets = (
     <>
+      <ServiceOptionsSheet
+        serviceId={optionsFor}
+        onClose={() => setOptionsFor(null)}
+        onOpenCheckIn={(sid) => {
+          setOptionsFor(null);
+          openCheckIn(sid);
+        }}
+        onDeleted={(text, sub) => {
+          setOptionsFor(null);
+          if (selectedServiceId === optionsFor) setSelectedServiceId('');
+          setNotice({ text, sub });
+          window.setTimeout(() => setNotice(null), 6000);
+        }}
+      />
       {/* Create Service Sheet */}
       <MobileSheet
         open={createServiceOpen}
@@ -300,6 +321,17 @@ const AirportServiceCheckInView: React.FC = () => {
       : 0;
     return (
       <>
+        {notice && (
+          <div role="status" className="mb-4 flex items-center gap-2.5 px-3.5 py-3 rounded-2xl bg-church-forest text-white">
+            <span className="w-[26px] h-[26px] rounded-full bg-church-lime text-church-forest flex items-center justify-center shrink-0">
+              <Check className="w-4 h-4" strokeWidth={3} />
+            </span>
+            <span className="flex-1 min-w-0 flex flex-col">
+              <span className="text-sm font-bold">{notice.text}</span>
+              {notice.sub && <span className="text-xs text-church-mist">{notice.sub}</span>}
+            </span>
+          </div>
+        )}
         <PageHeader
           title="Services"
           subtitle="Pick a service to check people in. New services are shared with every department."
@@ -331,7 +363,7 @@ const AirportServiceCheckInView: React.FC = () => {
                     return (
                       <Row
                         key={sv.id}
-                        onClick={() => openCheckIn(sv.id)}
+                        onClick={() => (canManageServices ? setOptionsFor(sv.id) : openCheckIn(sv.id))}
                         lead={<Tile icon={CalendarDays} />}
                         title={sv.title}
                         sub={`${formatDate(sv.serviceDate)} · ${catLabel(sv.category)}`}
@@ -344,9 +376,10 @@ const AirportServiceCheckInView: React.FC = () => {
                             <span className="hidden sm:flex w-28">
                               <MiniBar pct={pctOf(n)} />
                             </span>
+                            {canManageServices && <MoreHorizontal className="w-5 h-5 text-church-muted" aria-label="Service options" />}
                           </span>
                         }
-                        chevron
+                        chevron={!canManageServices}
                       />
                     );
                   })}
@@ -372,9 +405,21 @@ const AirportServiceCheckInView: React.FC = () => {
                     { label: 'Of members', value: `${pctOf(liveCount)}%` },
                   ]}
                 />
-                <button type="button" onClick={() => openCheckIn(liveService.id)} className="oc-btn-primary self-start !h-12">
-                  Continue check-in <ArrowRight className="w-[18px] h-[18px]" />
-                </button>
+                <span className="flex items-center gap-2 flex-wrap">
+                  <button type="button" onClick={() => openCheckIn(liveService.id)} className="oc-btn-primary !h-12">
+                    Continue check-in <ArrowRight className="w-[18px] h-[18px]" />
+                  </button>
+                  {canManageServices && (
+                    <button
+                      type="button"
+                      onClick={() => setOptionsFor(liveService.id)}
+                      aria-label="Service options"
+                      className="oc-press h-12 w-12 rounded-2xl bg-white/10 text-white flex items-center justify-center"
+                    >
+                      <MoreHorizontal className="w-5 h-5" />
+                    </button>
+                  )}
+                </span>
               </DarkCard>
             ) : (
               <EmptyState

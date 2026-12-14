@@ -12,6 +12,7 @@ import {
   ClipboardList,
   Coins,
   Download,
+  Trash2,
   FileText,
   Footprints,
   GraduationCap,
@@ -103,6 +104,7 @@ import { AddDepartmentSheet } from './AddDepartmentSheet';
 import { customDeptLook, departmentLabel } from '@/shared/deptLook';
 import { churchContributions, churchRequests, ChurchProfilePage, ContributionsPage, InspectDepartmentPage, RequestsPage, teamAttendance, TeamAttendancePage } from './AdminTools';
 import { EntrySheet } from '@/modules/finance/EditEntry';
+import { ServiceOptionsSheet } from '@/modules/airport-stars/ServiceManage';
 
 /* ── shared bits ─────────────────────────────────────────────── */
 
@@ -601,6 +603,7 @@ const AdminMembersAndServicesTab: React.FC = () => {
   const allKidsAtt = AttendanceAndMemberService.getChildAttendance(activeTenantId);
 
   const [pickedServiceId, setPickedServiceId] = useState(services[0]?.id || '');
+  const [serviceOptions, setServiceOptions] = useState<string | null>(null);
   const activeServiceId = pickedServiceId || services[0]?.id || '';
   const pickedService = services.find((s) => s.id === activeServiceId) ?? null;
 
@@ -747,9 +750,16 @@ const AdminMembersAndServicesTab: React.FC = () => {
         subtitle={`${members.length} members · attendance across the last ${services.length} services.`}
         actions={
           mode === 'by-service' ? (
-            <button type="button" onClick={exportServiceAttendance} className="oc-btn-ghost">
-              <Download className="w-[18px] h-[18px]" /> Export
-            </button>
+            <span className="flex items-center gap-2">
+              <button type="button" onClick={exportServiceAttendance} className="oc-btn-ghost">
+                <Download className="w-[18px] h-[18px]" /> Export
+              </button>
+              {pickedService && (
+                <button type="button" onClick={() => setServiceOptions(pickedService.id)} className="oc-btn-ghost !text-church-neg">
+                  <Trash2 className="w-[18px] h-[18px]" /> Delete service
+                </button>
+              )}
+            </span>
           ) : undefined
         }
       />
@@ -839,6 +849,16 @@ const AdminMembersAndServicesTab: React.FC = () => {
         </>
       )}
 
+      <ServiceOptionsSheet
+        serviceId={serviceOptions}
+        onClose={() => setServiceOptions(null)}
+        onDeleted={(text, sub) => {
+          setServiceOptions(null);
+          setPickedServiceId('');
+          setMemberNotice(`${text}. ${sub ?? ''}`.trim());
+          setTimeout(() => setMemberNotice(''), 6000);
+        }}
+      />
       <EditMemberSheet
         member={editingMember}
         onClose={() => setEditingMember(null)}
