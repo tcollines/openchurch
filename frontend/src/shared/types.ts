@@ -119,6 +119,9 @@ export interface Child {
   joinedAt: string;
   isActive: boolean;
   createdAt: string;
+  /** Set when the child is marked as left; hidden from check-in, history kept. */
+  leftAt?: string | null;
+  leftReason?: string;
 }
 
 export interface ServingMember {

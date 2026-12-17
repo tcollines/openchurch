@@ -254,9 +254,9 @@ export const ADMIN_DEPT_VIEWS: { prefix: string; key: string; label: string; rol
 ];
 
 /** Screens opened from More / Inspect: own back arrow, no greeting header, no bottom bar on phones. */
-const SUB_PAGE = /^\/(admin\/(inspect|requests|contributions|team|profile|subscription|bacentas)|platform\/tenants\/(?!new)[^/]+|airport-stars\/members\/[^/]+|tele-pastoring\/(benmp|birthdays|members\/[^/]+)|notifications)/;
+const SUB_PAGE = /^\/(admin\/(inspect|requests|contributions|team|profile|subscription|bacentas)|platform\/tenants\/(?!new)[^/]+|airport-stars\/members\/[^/]+|tele-pastoring\/(benmp|birthdays|members\/[^/]+)|children\/all\/[^/]+|notifications)/;
 // Tele Pastoring pages that draw their own back row: one header, also when the Administrator is inside the department.
-const OWN_HEADER = /^\/tele-pastoring\/(benmp|birthdays|members\/[^/]+)/;
+const OWN_HEADER = /^\/(tele-pastoring\/(benmp|birthdays|members\/[^/]+)|children\/all\/[^/]+)/;
 
 const today = () =>
   new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });

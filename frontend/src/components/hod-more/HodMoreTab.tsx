@@ -29,6 +29,7 @@ import {
   Users,
   Cake,
   HandCoins,
+  Baby,
 } from 'lucide-react';
 import {
   Avatar,
@@ -129,6 +130,7 @@ const DEPT_EXTRAS: Partial<Record<DepartmentCode, Extra[]>> = {
     { label: 'Attendance progress', sub: 'Who’s close to completing', icon: Sparkles, tone: 'lime', to: '/discipleship/progress' },
   ],
   [DepartmentCode.CHILDRENS_CHURCH]: [
+    { label: 'Children', sub: 'All children · add, edit or remove', icon: Baby, tone: 'rose', to: '/children/all' },
     { label: 'Child safety', sub: 'Guardian check-out and alerts', icon: ShieldCheck, tone: 'green', to: '/children/checkin' },
     { label: 'Follow-up', sub: 'Children who missed 3 services', icon: PhoneCall, tone: 'rose', to: '/children/followup' },
   ],

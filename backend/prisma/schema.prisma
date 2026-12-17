@@ -315,6 +315,9 @@ model Child {
   joinedAt       String   @map("joined_at") // YYYY-MM-DD
   isActive       Boolean  @default(true) @map("is_active")
   createdAt      DateTime @default(now()) @map("created_at")
+  /// Set when the child is marked as left (moved, went up to the youth…); hidden from check-in, history kept.
+  leftAt         DateTime? @map("left_at")
+  leftReason     String    @default("") @map("left_reason")
 
   tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   childAttendance   ChildAttendance[]

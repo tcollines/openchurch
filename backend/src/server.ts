@@ -2483,6 +2483,35 @@ app.post('/api/children', requireTenantAuth, async (req: TenantRequest, res) => 
   res.status(201).json({ data: child });
 });
 
+// Delete a child for good (added by mistake or twice): Head of Children's Church or Administration.
+// Their check-ins and follow-ups go with them. To keep history, mark the child as left instead.
+const canManageChildren = (role?: string) => ['ADMIN', 'PLATFORM_ADMIN', 'CHILDREN_HOD'].includes(String(role || ''));
+
+app.delete('/api/children/:id', requireTenantAuth, async (req: TenantRequest, res) => {
+  const tenantId = resolveTargetTenantId(req);
+  if (!tenantId || !canManageChildren(req.userRole)) {
+    res.status(403).json({ error: 'Only the Head of Children’s Church or Administration can delete a child' });
+    return;
+  }
+  try {
+    const id = String(req.params.id || '');
+    const child = await prisma.child.findFirst({ where: { id, tenantId } });
+    if (!child) {
+      res.json({ deleted: false, id });
+      return;
+    }
+    const result = await prisma.$transaction(async (db) => {
+      const att = await db.childAttendance.deleteMany({ where: { tenantId, childId: child.id } });
+      await db.absenteeFollowup.deleteMany({ where: { tenantId, childId: child.id } });
+      await db.child.delete({ where: { id: child.id } });
+      return { checkIns: att.count };
+    });
+    res.json({ deleted: true, id, ...result });
+  } catch (err: unknown) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Could not delete the child' });
+  }
+});
+
 app.post('/api/services', requireTenantAuth, async (req: TenantRequest, res) => {
   const tenantId = resolveTargetTenantId(req);
   if (!tenantId) {
@@ -3870,6 +3899,9 @@ async function applySyncOp(db: TxClient, tenantId: string, op: SyncOp, role = ''
     // Money entries can only be deleted by the church Administrator.
     if (model === 'FinanceTransaction' && existing && !['ADMIN', 'PLATFORM_ADMIN'].includes(role)) {
       throw Object.assign(new Error('Only the church Administrator can delete money entries'), { permanent: true });
+    }
+    if (model === 'Child' && existing && !['ADMIN', 'PLATFORM_ADMIN', 'CHILDREN_HOD'].includes(role)) {
+      throw Object.assign(new Error('Only the Head of Children’s Church or Administration can delete a child'), { permanent: true });
     }
     if (model === 'Service' && existing && !['ADMIN', 'PLATFORM_ADMIN', 'AIRPORT_HOD'].includes(role)) {
       throw Object.assign(new Error('Only Administration or the Head of Ushers & Airport Stars can delete a service'), { permanent: true });

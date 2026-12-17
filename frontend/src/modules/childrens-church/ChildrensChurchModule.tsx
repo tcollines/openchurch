@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { ChildPage, ChildrenListPage } from './ChildrenDirectory';
 import {
   AlertTriangle,
   Baby,
@@ -15,6 +16,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Users,
 } from 'lucide-react';
 import {
   Avatar,
@@ -69,6 +71,7 @@ import {
 import { HodMoreTab } from '@/components/hod-more/HodMoreTab';
 
 const KidsCheckInView: React.FC = () => {
+  const navigateKids = useNavigate();
   useChurchStoreRefresh();
   const { user, activeTenantId } = useAuth();
 
@@ -216,9 +219,14 @@ const KidsCheckInView: React.FC = () => {
         title="Kids check-in"
         subtitle="Every child checked in must go home with their guardian."
         actions={
-          <button type="button" onClick={() => setAddChildOpen(true)} className="oc-btn-dark">
-            <Plus className="w-[18px] h-[18px] text-church-lime" /> Register a child
-          </button>
+          <span className="flex items-center gap-2">
+            <button type="button" onClick={() => navigateKids('/children/all')} className="oc-btn-ghost">
+              <Users className="w-[18px] h-[18px]" /> All children
+            </button>
+            <button type="button" onClick={() => setAddChildOpen(true)} className="oc-btn-dark">
+              <Plus className="w-[18px] h-[18px] text-church-lime" /> Register a child
+            </button>
+          </span>
         }
       />
       <Columns
@@ -607,6 +615,8 @@ export const ChildrensChurchModule: React.FC = () => {
   return (
     <Routes>
       <Route path="checkin" element={<KidsCheckInView />} />
+      <Route path="all" element={<ChildrenListPage />} />
+      <Route path="all/:childId" element={<ChildPage />} />
       <Route path="souls" element={<KidsSoulsWonView />} />
       <Route path="followup" element={<KidsThreeMissFollowUpView />} />
       <Route

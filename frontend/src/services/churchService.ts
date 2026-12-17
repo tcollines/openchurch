@@ -1341,6 +1341,68 @@ export const AttendanceAndMemberService = {
       .sort((a, b) => a.fullName.localeCompare(b.fullName));
   },
 
+  /** Every child, including those marked as left (newest name order). */
+  getAllChildren(tenantId: string): Child[] {
+    return dbCache.children.filter((c) => c.tenantId === tenantId).sort((a, b) => a.fullName.localeCompare(b.fullName));
+  },
+
+  /** Correct a child's details (Head of Children’s Church or Administration). */
+  updateChild(input: {
+    tenantId: string;
+    id: string;
+    fullName: string;
+    age: number;
+    ageGroup?: string;
+    guardianName: string;
+    guardianPhone: string;
+    parentMemberId: string | null;
+  }): Child {
+    const old = dbCache.children.find((c) => c.id === input.id && c.tenantId === input.tenantId);
+    if (!old) throw new Error('This child was not found.');
+    if (!input.fullName.trim()) throw new Error('Enter the child’s name.');
+    if (!(input.age >= 0 && input.age <= 18)) throw new Error('Enter an age between 0 and 18.');
+    if (!input.guardianName.trim()) throw new Error('Enter the guardian’s name.');
+    const updated: Child = {
+      ...old,
+      fullName: input.fullName.trim(),
+      age: Math.round(input.age),
+      ageGroup: input.ageGroup || getChildAgeGroup(input.age),
+      guardianName: input.guardianName.trim(),
+      guardianPhone: input.guardianPhone.trim() ? formatPhoneNumber(input.guardianPhone) : '',
+      parentMemberId: input.parentMemberId || null,
+    };
+    saveDb((draft) => {
+      draft.children = draft.children.map((c) => (c.id === updated.id ? updated : c));
+    });
+    return updated;
+  },
+
+  /** Mark a child as left (moved, went up to the youth, stopped coming): hidden from check-in, history kept. */
+  markChildLeft(tenantId: string, id: string, reason: string): void {
+    saveDb((draft) => {
+      draft.children = draft.children.map((c) =>
+        c.id === id && c.tenantId === tenantId ? { ...c, isActive: false, leftAt: new Date().toISOString(), leftReason: reason.trim() } : c
+      );
+    });
+  },
+
+  /** Bring back a child who was marked as left. */
+  restoreChild(tenantId: string, id: string): void {
+    saveDb((draft) => {
+      draft.children = draft.children.map((c) => (c.id === id && c.tenantId === tenantId ? { ...c, isActive: true, leftAt: null, leftReason: '' } : c));
+    });
+  },
+
+  /** Delete a child for good (added by mistake or twice), with their check-ins. Also sent to the server straight away. */
+  async deleteChild(tenantId: string, id: string): Promise<void> {
+    saveDb((draft) => {
+      draft.children = draft.children.filter((c) => c.id !== id);
+      draft.childAttendance = draft.childAttendance.filter((a) => a.childId !== id);
+      draft.absenteeFollowups = (draft.absenteeFollowups ?? []).filter((f) => f.childId !== id);
+    });
+    await apiClient.delete(`/children/${id}`, { tenantId }).catch(() => {});
+  },
+
   registerChild(input: {
     tenantId: string;
     fullName: string;
